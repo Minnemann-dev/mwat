@@ -6,6 +6,8 @@ import { mp4 } from "./mp4.js";
 import { clamp, edit, SIZES } from "./timeline.js";
 
 const FPS = 60;
+/** Bits por segundo de cada calidad. */
+const RATES = { small: 2.5e6, standard: 6e6, high: 14e6 };
 const AHEAD = 24; // cuadros que se van leyendo por adelantado
 const LONGEST = 15; // cuadros que puede durar una imagen quieta: más, y algunos reproductores se traban
 const GIF_STEP = 4; // el GIF toma uno de cada tantos
@@ -103,7 +105,8 @@ function wrap(c, text, width) {
 const titles = new Map();
 /** El tamaño más grande con que cabe un rótulo, y sus líneas, de un largo parecido entre sí. */
 function title(c, text, { w, h }, side) {
-  if (titles.has(text)) return titles.get(text);
+  const key = `${w}×${h} ${text}`;
+  if (titles.has(key)) return titles.get(key);
   let size = side ? 92 : 74, rows, wide = w;
   for (; ; size -= 3) {
     c.font = `700 ${size}px Inter`;
@@ -114,7 +117,7 @@ function title(c, text, { w, h }, side) {
   }
   for (let less = w; less > w / 3; less -= 12) { if (wrap(c, text, less).length > rows.length) break; wide = less; }
   const found = { size, rows: wrap(c, text, wide) };
-  titles.set(text, found);
+  titles.set(key, found);
   return found;
 }
 
@@ -189,33 +192,39 @@ function notice(c, { question: { title, text, accept, refuse, value }, k, press,
 async function make({ script, options }) {
   const font = new FontFace("Inter", "url(fonts/inter.woff2)", { weight: "100 900" });
   fonts.add(await font.load());
-  const film = edit(script, options), { stage, length } = film, { area, words } = stage, [W, H] = SIZES[options.format];
-  const first = film.at(0).phones[0].look, many = film.at(0).phones.length > 1;
+  const film = edit(script, options), { length, many } = film, [W, H] = SIZES[options.format];
+  const first = film.at(0).phones[0].look;
 
   const colors = scenery(options.background, first.hue), scenic = backdrop(W, H, colors);
   // El fondo otra vez, pero solo bajo los rótulos: tapa el teléfono cuando se acerca a ellos.
-  const veil = new OffscreenCanvas(W, H), v = veil.getContext("2d");
-  v.drawImage(scenic, 0, 0);
-  v.globalCompositeOperation = "destination-in";
-  const [from, to] = stage.side ? [words.x + words.w * 0.75, area.x + 10] : [words.y + words.h - 6, words.y + words.h + 90];
-  const edge = stage.side ? v.createLinearGradient(from, 0, to, 0) : v.createLinearGradient(0, from, 0, to);
-  edge.addColorStop(0, "#000");
-  edge.addColorStop(1, "transparent");
-  v.fillStyle = edge;
-  v.fillRect(0, 0, W, H);
+  const veils = new Map();
+  function veil(stage) {
+    if (veils.has(stage)) return veils.get(stage);
+    const { area, words } = stage, canvas = new OffscreenCanvas(W, H), v = canvas.getContext("2d");
+    v.drawImage(scenic, 0, 0);
+    v.globalCompositeOperation = "destination-in";
+    const [from, to] = stage.side ? [words.x + words.w * 0.75, area.x + 10] : [words.y + words.h - 6, words.y + words.h + 90];
+    const edge = stage.side ? v.createLinearGradient(from, 0, to, 0) : v.createLinearGradient(0, from, 0, to);
+    edge.addColorStop(0, "#000");
+    edge.addColorStop(1, "transparent");
+    v.fillStyle = edge;
+    v.fillRect(0, 0, W, H);
+    veils.set(stage, canvas);
+    return canvas;
+  }
 
   // Cada aspecto del teléfono se dibuja una vez, con el detalle que pida el acercamiento mayor.
   let near = 1;
   for (let o = 0; o < length; o += 0.1) near = Math.max(near, 1 / film.at(o).view.w);
   const skins = new Map();
-  for (const [phone, looks] of film.looks.entries()) for (const look of looks) {
-    const { g } = look, scale = Math.min(4, stage.box(phone, look).k * near);
+  for (const { look, k } of film.looks) {
+    const { g } = look, scale = Math.min(4, k * near);
     skins.set(look, { image: await ask("skin", { look: { ...look, g: undefined }, scale }), shadow: shadow(g), path: screenPath(look.device, g, look.full) });
   }
 
   // Los cuadros se leen por adelantado y se sueltan en cuanto dejan de hacer falta.
   const pictures = new Map(), ready = new Map();
-  const uses = (scene) => scene.phones.flatMap((p) => [p.frame, p.under, p.old?.frame]).filter((n) => n !== undefined);
+  const uses = (scene) => [...scene.phones.flatMap((p) => [p.frame, p.under, p.old?.frame]).filter((n) => n !== undefined), ...(scene.over ? uses(scene.over.scene) : [])];
   const want = (n) => {
     if (!pictures.has(n)) pictures.set(n, ask("frame", { n }).then((data) => createImageBitmap(new Blob([data], { type: "image/jpeg" }))).then((image) => ready.set(n, image)));
     return pictures.get(n);
@@ -250,12 +259,12 @@ async function make({ script, options }) {
   function paint(c, scene, scale = 1, flat = false) {
     c.setTransform(scale, 0, 0, scale, 0, 0);
     if (flat) { c.fillStyle = colors.flat; c.fillRect(0, 0, W, H); } else c.drawImage(scenic, 0, 0);
-    const { cx, cy, w } = scene.view;
+    const { stage } = scene, { words } = stage, { cx, cy, w, dim } = scene.view;
     c.save();
     c.translate(stage.center.cx, stage.center.cy);
     c.scale(1 / w, 1 / w);
     c.translate(-cx, -cy);
-    for (const phone of scene.phones) {
+    for (const [i, phone] of scene.phones.entries()) {
       const { look, old, box, dialog, fingers } = phone;
       const over = (g) => {
         if (dialog) notice(c, dialog, g, look.dark, look.hue);
@@ -269,14 +278,27 @@ async function make({ script, options }) {
         draw(c, old, { k, turn: angle * old.k, alpha: clamp(2 - old.k * 2) });
         draw(c, phone, { k, turn: angle * (old.k - 1), alpha: clamp(old.k * 2), rest: over });
       } else draw(c, phone, { rest: over });
-      if (many) label(c, look, box);
+      if (dim[i] > 0.01) {
+        const { g } = look;
+        c.beginPath();
+        c.roundRect(box.x + g.edge * box.k, box.y + g.edge * box.k, box.w - 2 * g.edge * box.k, box.h - 2 * g.edge * box.k, g.outer * box.k);
+        c.fillStyle = `rgb(0 0 0 / ${dim[i]})`;
+        c.fill();
+      }
+      if (many) {
+        // El nombre se desvanece antes de que lo corte el velo del rótulo.
+        const top = stage.center.cy + (box.y - 70 - cy) / w, said = stage.side || w > 0.99 ? 0 : Math.max(0, ...scene.captions.map((x) => x.k));
+        c.globalAlpha = 1 - said * (1 - clamp((top - words.y - words.h - 40) / 50));
+        label(c, look, box);
+        c.globalAlpha = 1;
+      }
     }
     c.restore();
     for (const { text, k, age } of scene.captions) {
       c.save();
       // El velo solo hace falta si el teléfono puede llegar hasta el texto.
       c.globalAlpha = k * clamp((1 / w - 1) / 0.12);
-      if (c.globalAlpha && !flat) c.drawImage(veil, 0, 0);
+      if (c.globalAlpha && !flat) c.drawImage(veil(stage), 0, 0);
       const { size, rows } = title(c, text, words, stage.side);
       c.font = `700 ${size}px Inter`;
       c.letterSpacing = `${-size * 0.026}px`;
@@ -286,6 +308,15 @@ async function make({ script, options }) {
       const x = stage.side ? words.x : words.x + words.w / 2, step = size * 1.14;
       rows.forEach((row, i) => c.fillText(row, x, words.y + words.h / 2 + (i - (rows.length - 1) / 2) * step + size * 0.36 + 26 * (1 - out(age))));
       c.restore();
+    }
+    if (scene.over) {
+      // El capítulo anterior se va por encima del nuevo.
+      const last = new OffscreenCanvas(Math.round(W * scale), Math.round(H * scale));
+      paint(last.getContext("2d", { alpha: false }), scene.over.scene, scale, flat);
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalAlpha = scene.over.k;
+      c.drawImage(last, 0, 0);
+      c.globalAlpha = 1;
     }
   }
 
@@ -308,18 +339,35 @@ async function make({ script, options }) {
 
   const canvas = new OffscreenCanvas(W, H), c = canvas.getContext("2d", { alpha: false });
   c.imageSmoothingQuality = "high";
+  const text = async (canvas, type, quality) => {
+    const blob = await canvas.convertToBlob({ type, quality });
+    return new Promise((ok) => { const reader = new FileReader(); reader.onload = () => ok(reader.result.split(",")[1]); reader.readAsDataURL(blob); });
+  };
+  if (options.still !== undefined) {
+    const at = clamp(options.still, 0, length - 0.02), scene = film.at(at);
+    await Promise.all(uses(scene).map(want));
+    paint(c, scene);
+    return { at, seconds: length, picture: await text(canvas, "image/jpeg", 0.9), png: options.png ? await text(canvas, "image/png") : null };
+  }
   const tiny = options.gif ? new OffscreenCanvas(...(W > H ? [640, 360] : [360, 640])) : null, t = tiny?.getContext("2d", { alpha: false, willReadFrequently: true });
   if (t) t.imageSmoothingQuality = "high";
   const pixels = () => t.getImageData(0, 0, tiny.width, tiny.height).data;
 
-  // Primero, la hoja con los momentos. De ellos sale también la paleta del GIF.
-  const moments = film.moments(W > H ? 9 : 8), columns = W > H ? 3 : 4, cell = { w: W > H ? 340 : 252, h: W > H ? 191 : 448 };
-  const sheet = new OffscreenCanvas(columns * (cell.w + 8) + 8, Math.ceil(moments.length / columns) * (cell.h + 34) + 8), s = sheet.getContext("2d");
-  s.fillStyle = "#15161a";
-  s.fillRect(0, 0, sheet.width, sheet.height);
-  s.imageSmoothingQuality = "high";
-  const samples = [];
-  for (const [i, at] of moments.entries()) {
+  // Primero, las hojas con los momentos: cuatro en cada una, para que se lean. De ellos sale también la paleta del GIF.
+  const EACH = 4, moments = film.moments(4 * EACH), columns = W > H ? 2 : 4, cell = W > H ? { w: 620, h: 349 } : { w: 324, h: 576 };
+  const sheets = [], samples = [];
+  let s;
+  for (const [n, at] of moments.entries()) {
+    const i = n % EACH;
+    if (!i) {
+      const count = Math.min(EACH, moments.length - n);
+      const sheet = new OffscreenCanvas(Math.min(columns, count) * (cell.w + 8) + 8, Math.ceil(count / columns) * (cell.h + 34) + 8);
+      sheets.push(sheet);
+      s = sheet.getContext("2d");
+      s.fillStyle = "#15161a";
+      s.fillRect(0, 0, sheet.width, sheet.height);
+      s.imageSmoothingQuality = "high";
+    }
     const scene = film.at(at);
     await Promise.all(uses(scene).map(want));
     paint(c, scene);
@@ -344,7 +392,7 @@ async function make({ script, options }) {
     },
     error: (e) => (broken = e),
   });
-  encoder.configure({ codec: "avc1.64002A", width: W, height: H, framerate: FPS, bitrate: 12e6, latencyMode: "quality", avc: { format: "avc" } });
+  encoder.configure({ codec: "avc1.64002A", width: W, height: H, framerate: FPS, bitrate: RATES[options.quality] ?? RATES.standard, latencyMode: "quality", avc: { format: "avc" } });
 
   const total = Math.round(length * FPS), queue = [];
   const animation = tiny && gif(tiny.width, tiny.height, palette(samples));
@@ -363,7 +411,8 @@ async function make({ script, options }) {
     await Promise.all(now.needs.map(want));
     if (broken) throw broken;
     // Dos cuadros iguales son uno que dura más.
-    const state = JSON.stringify([scene.view, scene.captions, scene.phones.map(({ look, box, old, ...p }) => [look.t, p, old?.k, old?.frame])], (_, v) => shorten(v));
+    const summary = (s) => [s.view, s.captions, s.phones.map(({ look, box, old, ...p }) => [look.t, p, old?.k, old?.frame]), s.over && [s.over.k, summary(s.over.scene)]];
+    const state = JSON.stringify(summary(scene), (_, v) => shorten(v));
     if (state !== seen || i - since >= LONGEST) {
       if (state !== seen) paint(c, scene);
       seen = state;
@@ -396,9 +445,8 @@ async function make({ script, options }) {
   const list = track.map((s, n) => ({ ...s, duration: (track[n + 1]?.i ?? total) - s.i }));
   await save("mp4", [mp4({ width: W, height: H, scale: FPS, samples: list, config: new Uint8Array(details.description), color: details.colorSpace }), ...chunks]);
   if (animation) await save("gif", packed);
-  const picture = await sheet.convertToBlob({ type: "image/jpeg", quality: 0.82 });
-  const text = await new Promise((ok) => { const reader = new FileReader(); reader.onload = () => ok(reader.result); reader.readAsDataURL(picture); });
-  return { seconds: total / FPS, width: W, height: H, sheet: text.split(",")[1] };
+  const pictures64 = await Promise.all(sheets.map((sheet) => text(sheet, "image/jpeg", 0.84)));
+  return { seconds: total / FPS, width: W, height: H, sheets: pictures64, chapters: script.chapters.map(({ name }, i) => ({ name, at: film.starts[i] })) };
 }
 
 /** Escribe un archivo por partes. */

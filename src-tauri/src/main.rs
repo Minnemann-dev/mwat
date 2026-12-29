@@ -23,6 +23,7 @@ mod single;
 mod store;
 mod vault;
 mod watcher;
+mod wsl;
 
 use instance::App;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
@@ -90,6 +91,7 @@ fn main() {
             commands::group_minimize,
             commands::focus,
             commands::density,
+            commands::scrolled,
             commands::live,
             commands::finger,
             commands::wheel,
@@ -104,6 +106,7 @@ fn main() {
             commands::agent_stop,
             commands::connect_status,
             commands::connect_code,
+            commands::connect_wsl,
             commands::connect_desktop,
             commands::answer_dialog,
             commands::permissions,

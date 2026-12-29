@@ -48,8 +48,9 @@ export async function produce(options, report) {
   };
   try {
     const script = await invoke("film_script");
+    if (options.chapters) script.chapters = options.chapters.map((name) => script.chapters.find((c) => c.name === name)).filter(Boolean);
     // Lo que el estudio no puede averiguar por su cuenta: el color de cada tono y lo que dicen los avisos.
-    script.events = script.events.map((e) => (e.kind === "look" ? { ...e, hue: hueOf(e.tone) } : e.kind === "dialog" && e.question ? { ...e, question: wording(e.question) } : e));
+    for (const chapter of script.chapters) chapter.events = chapter.events.map((e) => (e.kind === "look" ? { ...e, hue: hueOf(e.tone) } : e.kind === "dialog" && e.question ? { ...e, question: wording(e.question) } : e));
     return await new Promise((ok, fail) => {
       editing = fail;
       worker.onerror = (e) => fail(e.message || "el estudio no arrancó");

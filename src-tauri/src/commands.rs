@@ -2,7 +2,7 @@
 //! `capabilities/`.
 use crate::{
     address,
-    agent::film::{self, Film},
+    agent::film::{self, Cut, Film},
     cdp, connect,
     devices::{self, Os, DEVICES},
     dialogs::{self, Reply},
@@ -14,7 +14,7 @@ use crate::{
     session,
     shape::{self, Area},
     store::{self, Record, MAIN},
-    Result,
+    wsl, Result,
 };
 use base64::Engine;
 use serde::Deserialize;
@@ -202,6 +202,18 @@ pub async fn set_location(me: Me, gps: Gps) -> Result<()> {
     Ok(())
 }
 
+/// Hasta dónde se desplazó la página. Con `to`, la devuelve ahí: al cambiar la densidad, el navegador
+/// conserva los píxeles de la pantalla y no los de la página, que salta a otro lugar.
+#[tauri::command]
+pub async fn scrolled(me: Me, to: Option<[f64; 2]>) -> Result<Value> {
+    let code = match to {
+        Some([x, y]) => format!("{{ const go = () => scrollTo({{ left: {x}, top: {y}, behavior: 'instant' }}); go(); requestAnimationFrame(go); }}"),
+        None => "[scrollX, scrollY]".into(),
+    };
+    let out = cdp::call(&me.site()?, "Runtime.evaluate", json!({"expression": code, "returnByValue": true})).await?;
+    Ok(out["result"]["value"].clone())
+}
+
 /// Densidad a la que se dibuja el sitio. Sin ella, la del monitor.
 #[tauri::command]
 pub fn density(me: Me, scale: Option<f64>) -> Result<()> {
@@ -310,14 +322,14 @@ pub fn film_reveal(me: Me) -> Result<()> {
 #[tauri::command]
 pub async fn record(me: Me, on: bool) -> Result<()> {
     if !on {
-        film::cut(&me.app).await;
+        film::cut(&me.app, Cut::Keep).await;
         return Ok(());
     }
     if me.state().control.film().is_some_and(|f| f.rolling()) {
         return Err("Ya hay una grabación en curso".into());
     }
     me.wake().await;
-    film::roll(&me.app, &[me.clone()], true).await.map(drop).map_err(|_| "No se pudo grabar esta página. Recárgala y prueba otra vez.".into())
+    film::roll(&me.app, film::fresh(true, vec![])?, "1", &[me.clone()]).await.map_err(|_| "No se pudo grabar esta página. Recárgala y prueba otra vez.".into())
 }
 
 // --- Programas de IA ---------------------------------------------------------
@@ -329,7 +341,7 @@ pub async fn agent_stop(app: AppHandle, on: bool) {
     control.stop(on);
     let _ = app.emit("agent-stopped", on);
     if on && control.film().is_some_and(|f| f.rolling() && !f.by_hand) {
-        film::cut(&app).await;
+        film::cut(&app, Cut::Spare).await;
     }
 }
 
@@ -342,6 +354,18 @@ pub async fn connect_status() -> Result<Value> {
 pub async fn connect_code(on: bool) -> Result<Value> {
     tauri::async_runtime::spawn_blocking(move || connect::claude_code(on)).await.map_err(text)??;
     connect::status()
+}
+
+/// El Claude Code de cada Linux de este equipo. Con `name`, antes lo conecta o lo desconecta.
+#[tauri::command]
+pub async fn connect_wsl(name: Option<String>, on: bool) -> Result<Vec<(String, bool)>> {
+    let work = move || {
+        if let Some(name) = name {
+            wsl::connect(&name, on)?;
+        }
+        Ok(wsl::found())
+    };
+    tauri::async_runtime::spawn_blocking(work).await.map_err(text)?
 }
 
 /// Deja la extensión de Claude Desktop en Descargas y la muestra.
@@ -375,7 +399,6 @@ pub struct View {
 #[tauri::command]
 pub async fn apply_view(me: Me, view: View) -> Result<()> {
     let site = me.site()?;
-    me.agent.scaled(view.zoom);
     let (kind, angle) = if view.landscape { ("landscapePrimary", 90) } else { ("portraitPrimary", 0) };
     let metrics = json!({
         "width": view.width, "height": view.height, "deviceScaleFactor": view.dpr,
@@ -383,6 +406,7 @@ pub async fn apply_view(me: Me, view: View) -> Result<()> {
         "screenWidth": view.screen_width, "screenHeight": view.screen_height,
         "screenOrientation": {"type": kind, "angle": angle},
     });
+    me.agent.measured(view.zoom, &metrics);
     cdp::call(&site, "Emulation.setDeviceMetricsOverride", metrics).await?;
     let [top, right, bottom, left] = view.insets;
     let insets = json!({"insets": {"top": top, "right": right, "bottom": bottom, "left": left}});

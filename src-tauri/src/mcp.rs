@@ -1,7 +1,7 @@
 //! `mwat mcp`: servidor del Model Context Protocol por la entrada y la salida estándar. Lo arranca
 //! el programa de IA (Claude Code, Claude Desktop…), y pasa cada llamada a la app, que abre si hace
 //! falta. Los textos van en inglés porque los lee la IA.
-use crate::{connect, pipe, single, Result};
+use crate::{connect, pipe, single, wsl, Result};
 use serde_json::{json, Map, Value};
 use std::{
     collections::HashMap,
@@ -85,6 +85,8 @@ struct Server {
     guides: Vec<Guide>,
     /// El plugin ya trae las guías: ofrecerlas también aquí las mostraría dos veces.
     offer: bool,
+    /// El Linux de este equipo en el que está el programa de IA, si es el caso.
+    distro: Option<String>,
     /// Datos de la app.
     home: PathBuf,
     /// Llamadas en curso, por identificador, para poder cancelarlas.
@@ -106,6 +108,7 @@ pub fn run(args: &[String]) -> ! {
         tools: serde_json::from_str(TOOLS).expect("tools.json"),
         guides: GUIDES.into_iter().map(Guide::new).collect(),
         offer: !args.iter().any(|a| a == "--no-skills"),
+        distro: args.iter().skip_while(|a| *a != "--wsl").nth(1).cloned(),
         home,
         running: Default::default(),
         opening: Default::default(),
@@ -255,7 +258,8 @@ impl Server {
         let folder = std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from).or_else(|| std::env::current_dir().ok()).filter(|f| usable(f)).unwrap_or_default();
         let args = params.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or(json!({}));
         let client = self.client.lock().unwrap().clone();
-        let request = json!({"tool": tool, "args": args, "folder": folder, "client": client});
+        let distro = self.distro.clone().or_else(|| wsl::owner(&folder));
+        let request = json!({"tool": tool, "args": args, "folder": folder, "client": client, "distro": distro});
         let token = &params["_meta"]["progressToken"];
         let lost = |e: std::io::Error| format!("The connection with MWAT was lost ({e}). It may have been closed; call the tool again to reopen it.");
         let mut pipe = self.connect().await?;

@@ -132,7 +132,7 @@ export function video({ save, cancel, reveal, follow, close }) {
 }
 
 /** Dejar que un programa de IA use los teléfonos. */
-export function connect({ status, code, desktop, copy, close }) {
+export function connect({ status, code, wsl, desktop, copy, close }) {
   const problem = alarm();
   const attempt = (button, work) => async () => {
     button.disabled = true;
@@ -154,13 +154,23 @@ export function connect({ status, code, desktop, copy, close }) {
     }[state]);
   };
   draw(status);
+  // Linux tarda un poco en contestar: sus Claude aparecen cuando se encuentran.
+  const linux = el("div", { className: "offers", hidden: true });
+  const list = (all, fresh) => {
+    linux.hidden = !all.length;
+    linux.replaceChildren(...all.map(([name, on]) => el("section", { className: "offer" },
+      el("b", {}, on && icon("check"), `Claude Code en ${name}`),
+      act(on ? "Desconectar" : "Conectar", async () => list(await wsl(name, !on), on ? null : name)),
+      el("p", {}, on ? (fresh === name ? "Listo. Abre ahí una sesión nueva para usarlo." : "Conectado.") : "El que usas dentro de WSL. Tiene su propia configuración."))));
+  };
+  wsl().then(list, () => {});
   const steps = el("p", {}, "Una extensión para el chat de la app de escritorio.");
   const app = el("section", { className: "offer" }, el("b", {}, "Claude Desktop"), act("Crear extensión", async () => {
     await desktop();
     steps.replaceWith(el("ol", {}, el("li", {}, "Abre Claude y arrastra a su ventana MWAT.mcpb, que está en Descargas."), el("li", {}, "Pulsa Instalar.")));
   }), steps);
   const other = el("section", { className: "offer" }, el("b", {}, "Otra IA"), copier("Copiar configuración", status.config), el("p", {}, "Para Cursor, VS Code y cualquier otra que use MCP."));
-  return { nodes: [header("Conectar con Claude", close), el("p", {}, "Podrá abrir páginas, tocar, escribir, sacar capturas y grabar demos en tus teléfonos. Verás lo que hace y podrás detenerla cuando quieras."), problem.node, claude, status.desktop && app, other] };
+  return { nodes: [header("Conectar con Claude", close), el("p", {}, "Podrá abrir páginas, tocar, escribir, sacar capturas y grabar demos en tus teléfonos. Verás lo que hace y podrás detenerla cuando quieras."), problem.node, claude, linux, status.desktop && app, other] };
 }
 
 /** Icono, nombre y cómo se pide cada permiso. */

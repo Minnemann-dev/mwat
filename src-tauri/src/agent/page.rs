@@ -1,6 +1,6 @@
 //! Lo que la IA ve y hace en la página: leerla, tocarla, escribir en ella y comprobar qué pasó.
 use super::{
-    outline::{self, Branch, Item, Tree},
+    outline::{self, Branch, Hit, Tree},
     thrown, wording, Call, Reply, Traffic,
 };
 use crate::{cdp, commands, dialogs, instance::Phone, Result};
@@ -27,6 +27,63 @@ enum Spot {
     Point(f64, f64),
     /// Referencia del navegador al elemento, y cómo se le llama en la lectura de la página.
     Element(String, String),
+}
+
+/// Por qué no se pudo señalar algo, y cuánto vale la pena esperar a que se arregle solo, en milisegundos.
+struct Miss {
+    why: String,
+    wait: u64,
+}
+
+impl From<String> for Miss {
+    fn from(why: String) -> Self {
+        // La página cambió justo mientras se la miraba.
+        let moving = why.contains("context") && (why.contains("destroyed") || why.contains("Cannot find"));
+        Self { why, wait: if moving { 2_500 } else { 0 } }
+    }
+}
+
+impl From<Miss> for String {
+    fn from(miss: Miss) -> Self {
+        miss.why
+    }
+}
+
+type Search<T> = std::result::Result<T, Miss>;
+
+/// Dónde apoyar el dedo, y en qué.
+struct Aim {
+    x: f64,
+    y: f64,
+    what: String,
+    object: Option<String>,
+    disabled: bool,
+}
+
+/// Lo que cuenta una acción y, si fue un toque, quién lo vigiló.
+struct Said {
+    text: String,
+    touch: Option<Touch>,
+}
+
+struct Touch {
+    guard: String,
+    /// Se señaló un punto y no un elemento.
+    blind: bool,
+    disabled: bool,
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Self {
+        Self { text, touch: None }
+    }
+}
+
+/// Un aviso de la página: lo que dice y dónde está.
+#[derive(Deserialize)]
+struct Notice {
+    text: String,
+    zone: [f64; 4],
 }
 
 /// Direcciones cortas: sin el servidor cuando es el de la propia página.
@@ -67,7 +124,11 @@ impl Phone {
 
     /// La misma, con un elemento en `this`. `by_value` pide el resultado y no una referencia.
     async fn js_on(&self, object: &str, name: &str, args: &[Value], by_value: bool) -> Result<Value> {
-        let args: Vec<_> = args.iter().map(|v| json!({"value": v})).collect();
+        self.js_with(object, name, args.iter().map(|v| json!({"value": v})).collect(), by_value).await
+    }
+
+    /// Igual, pero cada argumento es un `{"value"}` o un `{"objectId"}`.
+    async fn js_with(&self, object: &str, name: &str, args: Vec<Value>, by_value: bool) -> Result<Value> {
         let code = format!("function (...args) {{ return ({SCRIPT}).{name}.apply(this, args); }}");
         let params = json!({"objectId": object, "functionDeclaration": code, "arguments": args, "awaitPromise": true,
                             "returnByValue": by_value, "userGesture": true});
@@ -96,7 +157,7 @@ impl Phone {
     async fn outline(&self) -> Result<Vec<Branch>> {
         let screen = self.js("screen()").await?;
         let snapshot = self.page("DOMSnapshot.captureSnapshot", json!({"computedStyles": ["cursor"]})).await?;
-        let places = outline::places(&snapshot);
+        let places = outline::places(&snapshot, screen["page"].as_f64().unwrap_or(0.0));
         let size = (screen["w"].as_f64().unwrap_or(0.0), screen["h"].as_f64().unwrap_or(0.0));
         let tree = self.page("Page.getFrameTree", json!({})).await?;
         let mut waiting: Vec<Value> = tree["frameTree"]["childFrames"].as_array().cloned().unwrap_or_default();
@@ -127,7 +188,7 @@ impl Phone {
         node["object"]["objectId"].as_str().map(Into::into).ok_or_else(|| gone(String::new()))
     }
 
-    async fn select(&self, css: &str) -> Result<Option<String>> {
+    pub(super) async fn select(&self, css: &str) -> Result<Option<String>> {
         let out = self.page("Runtime.evaluate", json!({"expression": format!("document.querySelector({})", json!(css))})).await?;
         match out.get("exceptionDetails") {
             Some(d) => Err(thrown(d)),
@@ -135,42 +196,124 @@ impl Phone {
         }
     }
 
-    /// Encuentra lo que se nombró: una referencia, un texto a la vista, un selector o un punto.
-    async fn locate(&self, target: &str) -> Result<Spot> {
+    /// Insiste mientras el problema tenga arreglo: algo que aparece, deja de estar tapado o termina de moverse.
+    async fn insist<T, F: Future<Output = Search<T>>>(&self, attempt: impl Fn() -> F) -> Result<T> {
+        let start = Instant::now();
+        loop {
+            match attempt().await {
+                Ok(found) => return Ok(found),
+                Err(miss) if miss.wait == 0 || self.agent.blocked().is_some() => return Err(miss.why),
+                Err(miss) if start.elapsed() >= ms(miss.wait) => return Err(format!("{} (Waited {:.0} s.)", miss.why, start.elapsed().as_secs_f64())),
+                Err(_) => sleep(ms(150)).await,
+            }
+        }
+    }
+
+    /// Los elementos que delimitan una búsqueda.
+    async fn scopes(&self, page: &[Branch], inside: &str) -> Search<Vec<String>> {
+        let inside = inside.trim();
+        let missing = || Miss { why: format!("Nothing in the page is called \"{inside}\", given as inside. It can be dialog, a title or text near the target, a ref or css=<selector>."), wait: 2_500 };
+        if let Some(css) = inside.strip_prefix("css=") {
+            return Ok(vec![self.select(css).await?.ok_or_else(missing)?]);
+        }
+        if let Some(id) = inside.strip_prefix('e').and_then(|n| n.parse().ok()) {
+            return Ok(vec![self.element(id).await?]);
+        }
+        let mut all = vec![];
+        for id in outline::scopes(page, inside.strip_prefix("text=").unwrap_or(inside)).into_iter().take(8) {
+            all.push(self.element(id).await?);
+        }
+        if all.is_empty() { Err(missing()) } else { Ok(all) }
+    }
+
+    /// Encuentra lo que se nombró: una referencia, un texto a la vista, un selector o un punto. `inside`
+    /// dice dónde buscarlo.
+    async fn locate(&self, target: &str, inside: Option<&str>) -> Search<Spot> {
         let target = target.trim();
         if let Some((x, y)) = target.split_once(',').and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?))) {
             let screen = self.js("screen()").await?;
             let (w, h) = (screen["w"].as_f64().unwrap_or(0.0), screen["h"].as_f64().unwrap_or(0.0));
             let inside = (0.0..=w).contains(&x) && (0.0..=h).contains(&y);
-            return if inside { Ok(Spot::Point(x, y)) } else { Err(format!("{x},{y} is outside the page area, which is {w}×{h}")) };
+            return if inside { Ok(Spot::Point(x, y)) } else { Err(format!("{x},{y} is outside the page area, which is {w}×{h}").into()) };
         }
         if let Some(css) = target.strip_prefix("css=") {
-            let found = self.select(css).await?.ok_or_else(|| format!("Nothing matches the selector {css}"))?;
-            return Ok(Spot::Element(found, css.into()));
+            let missing = |place: &str| Miss { why: format!("Nothing matches the selector {css}{place}"), wait: 2_500 };
+            let Some(inside) = inside else {
+                return Ok(Spot::Element(self.select(css).await?.ok_or_else(|| missing(""))?, css.into()));
+            };
+            let page = self.outline().await?;
+            for scope in self.scopes(&page, inside).await? {
+                if let Some(found) = self.js_on(&scope, "seek", &[css.into()], false).await?.as_str() {
+                    return Ok(Spot::Element(found.into(), css.into()));
+                }
+            }
+            return Err(missing(&format!(" inside \"{inside}\"")));
         }
         if let Some(id) = target.strip_prefix('e').and_then(|n| n.parse().ok()) {
             return Ok(Spot::Element(self.element(id).await?, target.into()));
         }
         let wanted = target.strip_prefix("text=").unwrap_or(target);
         if wanted.is_empty() {
-            return Err("The target is empty".into());
+            return Err("The target is empty".to_string().into());
         }
         let page = self.outline().await?;
-        let found = outline::matching(&page, wanted);
-        let shown: Vec<&&Item> = found.iter().filter(|i| i.away.is_none()).collect();
+        let all = outline::matching(&page, wanted);
+        let listing = |hits: &[Hit]| {
+            let line = |h: &Hit| format!("- {}{}", h.item.line(), if h.item.usable() { String::new() } else { format!(" [e{}]", h.item.id) });
+            hits.iter().take(12).map(line).collect::<Vec<_>>().join("\n")
+        };
+        if let (Some(inside), false) = (inside, all.is_empty()) {
+            // Primero lo que mejor coincide y, a igualdad, lo más cercano.
+            let mut found: Vec<((u8, u64), Hit)> = vec![];
+            for scope in self.scopes(&page, inside).await? {
+                for hit in all.iter().take(40) {
+                    let object = self.element(hit.item.id).await?;
+                    if let Some(up) = self.js_with(&object, "climb", vec![json!({"objectId": scope})], true).await?.as_u64() {
+                        found.push(((hit.rank, up), *hit));
+                    }
+                }
+            }
+            let top = found.iter().map(|f| f.0).min();
+            let mut hits: Vec<Hit> = found.into_iter().filter(|f| Some(f.0) == top).map(|f| f.1).collect();
+            hits.dedup_by_key(|h| h.item.id);
+            return match &hits[..] {
+                [one] => Ok(Spot::Element(self.element(one.item.id).await?, one.item.title())),
+                [] => Err(Miss { why: format!("\"{wanted}\" is in the page, but not inside \"{inside}\":\n{}", listing(&outline::best(&all))), wait: 2_500 }),
+                _ => Err(format!("{} elements match \"{wanted}\" inside \"{inside}\". Say which one by its ref:\n{}", hits.len(), listing(&hits)).into()),
+            };
+        }
+        let found = outline::best(&all);
+        let shown: Vec<Hit> = found.iter().filter(|h| h.item.away.is_none()).copied().collect();
         let one = match (&found[..], &shown[..]) {
             ([], _) => {
                 // Quien escribe «#entrar» quiere un selector.
                 let css = if wanted.contains(['#', '.', '[', '>']) { self.select(wanted).await.ok().flatten() } else { None };
                 return css.map(|c| Spot::Element(c, wanted.into())).ok_or_else(|| {
-                    format!("Nothing in the page is called \"{wanted}\". Use read to see what there is, or take a screenshot and give x,y.")
+                    Miss { why: format!("Nothing in the page is called \"{wanted}\". Use read to see what there is, or take a screenshot and give x,y."), wait: 2_500 }
                 });
             }
-            ([only], _) => only,
-            (_, [only]) => **only,
+            ([only], _) | (_, [only]) => only.item,
             _ => {
-                let list: Vec<_> = found.iter().take(12).map(|i| format!("- {}{}", i.line(), if i.usable() { String::new() } else { format!(" [e{}]", i.id) })).collect();
-                return Err(format!("{} elements match \"{wanted}\". Say which one by its ref:\n{}", found.len(), list.join("\n")));
+                // Lo que está debajo de una ventana de la página no se puede tocar: no cuenta.
+                let (mut free, mut covered) = (vec![], 0);
+                for hit in shown.iter().take(16) {
+                    let object = self.element(hit.item.id).await?;
+                    match self.js_on(&object, "stance", &[], true).await?.as_str() {
+                        Some("free") => free.push(*hit),
+                        Some("covered") => covered += 1,
+                        _ => {}
+                    }
+                }
+                let front: Vec<Hit> = free.iter().filter(|h| h.dialog).copied().collect();
+                match (&free[..], &front[..]) {
+                    ([only], _) | (_, [only]) => {
+                        let name = format!("{} (of {} with that name, the one in front)", only.item.title(), found.len());
+                        return Ok(Spot::Element(self.element(only.item.id).await?, name));
+                    }
+                    _ => {}
+                }
+                let why = format!("{} elements match \"{wanted}\". Say which one by its ref, or with inside:\n{}", found.len(), listing(&found));
+                return Err(Miss { why, wait: if free.is_empty() && covered > 0 { 4_000 } else { 0 } });
             }
         };
         Ok(Spot::Element(self.element(one.id).await?, one.title()))
@@ -178,7 +321,7 @@ impl Phone {
 
     /// Lo que ocupa en la pantalla lo que se nombró, tras traerlo a la vista, y qué es.
     pub(super) async fn zone(&self, target: &str) -> Result<([f64; 4], String)> {
-        match self.locate(target).await? {
+        match self.insist(|| self.locate(target, None)).await? {
             Spot::Point(x, y) => Ok(([x - 80.0, y - 80.0, 160.0, 160.0], at(x, y))),
             Spot::Element(object, name) => {
                 let z = self.js_on(&object, "frame", &[self.filmed().into()], true).await?;
@@ -190,19 +333,125 @@ impl Phone {
         }
     }
 
-    /// Punto donde tocar, tras traerlo a la vista, y qué hay ahí.
-    async fn point(&self, target: &str) -> Result<(f64, f64, String)> {
-        match self.locate(target).await? {
-            Spot::Point(x, y) => Ok((x, y, String::new())),
-            Spot::Element(object, name) => {
-                let at = self.js_on(&object, "aim", &[self.filmed().into()], true).await?;
-                if let Some(problem) = at["problem"].as_str() {
-                    return Err(format!("{name} {problem}."));
-                }
-                let what = if name.starts_with('e') || name.starts_with(['#', '.', '[']) { format!("{name} {}", at["what"].as_str().unwrap_or_default()) } else { name };
-                Ok((at["x"].as_f64().unwrap_or(0.0), at["y"].as_f64().unwrap_or(0.0), what))
-            }
+    /// Punto donde tocar, tras traerlo a la vista, y qué hay ahí. Espera a que se pueda.
+    async fn point(&self, target: &str, inside: Option<&str>) -> Result<Aim> {
+        self.insist(|| self.aim(target, inside)).await
+    }
+
+    async fn aim(&self, target: &str, inside: Option<&str>) -> Search<Aim> {
+        let (object, name) = match self.locate(target, inside).await? {
+            Spot::Point(x, y) => return Ok(Aim { x, y, what: String::new(), object: None, disabled: false }),
+            Spot::Element(object, name) => (object, name),
+        };
+        let at = self.js_on(&object, "aim", &[self.filmed().into()], true).await?;
+        if let Some(problem) = at["problem"].as_str() {
+            return Err(Miss { why: format!("{name} {problem}."), wait: at["wait"].as_u64().unwrap_or(0) });
         }
+        let what = if name.starts_with('e') || name.starts_with(['#', '.', '[']) { format!("{name} {}", at["what"].as_str().unwrap_or_default()) } else { name };
+        Ok(Aim { x: num(&at["x"]), y: num(&at["y"]), what, object: Some(object), disabled: at["off"] == true })
+    }
+
+    /// Toca donde se apuntó, vigilando qué recibe el toque. Si el dedo da en otra cosa, la página no se
+    /// entera y devuelve en qué dio.
+    async fn poke(&self, aim: &Aim, hold: u64, times: u32) -> Result<(String, Option<String>)> {
+        let guard = match &aim.object {
+            Some(object) => self.js_on(object, "guard", &[], false).await?.as_str().map(str::to_string).ok_or("The page did not answer")?,
+            None => self.js_ref("guard()").await?,
+        };
+        let at = [(aim.x, aim.y)];
+        for i in 0..times {
+            if i > 0 {
+                sleep(ms(80)).await;
+            }
+            let lift = Lift(Some(self));
+            self.touch("touchStart", &at).await?;
+            if i == 0 {
+                // Si la página ya se detuvo con un aviso, es que el toque llegó.
+                let felt = self.js_on(&guard, "felt", &[], true).await.unwrap_or_default();
+                if felt["missed"] == true {
+                    lift.cancel().await?;
+                    self.film("miss", json!({}));
+                    let _ = self.js_on(&guard, "felt", &[true.into()], true).await;
+                    return Ok((guard, Some(felt["hit"].as_str().unwrap_or_default().into())));
+                }
+            }
+            sleep(ms(hold.min(LONG))).await;
+            if hold >= LONG {
+                let android = self.user_agent.lock().unwrap()["userAgentMetadata"].is_object();
+                // Un aviso abierto por la propia pulsación deja la página detenida, y no es un fallo.
+                let _ = self.js(&format!("hold({}, {}, {android})", aim.x, aim.y)).await;
+                sleep(ms(hold - LONG)).await;
+            }
+            lift.done().await?;
+        }
+        Ok((guard, None))
+    }
+
+    /// Toca lo que se nombró. Si se mueve justo entonces, apunta otra vez.
+    async fn press(&self, target: &str, inside: Option<&str>, mut first: Option<Aim>, hold: u64, times: u32) -> Result<(Aim, Touch)> {
+        let mut hits = vec![];
+        for _ in 0..4 {
+            let aim = match first.take() {
+                Some(aim) => aim,
+                None => self.point(target, inside).await?,
+            };
+            match self.poke(&aim, hold, times).await? {
+                (guard, None) => {
+                    let touch = Touch { guard, blind: aim.object.is_none(), disabled: aim.disabled };
+                    return Ok((aim, touch));
+                }
+                (_, Some(hit)) => hits.push(hit),
+            }
+            sleep(ms(200)).await;
+        }
+        Err(format!("{target} could not be tapped: it keeps moving, or something covers it when the finger lands. Each time the finger met {} instead. The page did not receive any of those touches.", hits.last().cloned().unwrap_or_default()))
+    }
+
+    /// Qué consiguió un toque, cuando no fue lo que se esperaba.
+    async fn outcome(&self, touch: &Touch, watch: Option<&str>) -> String {
+        let mut out = String::new();
+        let felt = self.js_on(&touch.guard, "felt", &[true.into()], true).await.unwrap_or_default();
+        let named = |key: &str| felt[key].as_str().filter(|t| !t.is_empty()).map(str::to_string);
+        if let (true, Some(hit)) = (touch.blind, named("hit")) {
+            out += &format!(" It landed on {hit}.");
+        }
+        if let Some(stray) = named("stray") {
+            out += &format!(" Careful: something moved under the finger and the click went to {stray}.");
+        }
+        let start = Instant::now();
+        let Some(watch) = watch else { return out };
+        loop {
+            let elsewhere = {
+                let seen = self.agent.seen.lock().unwrap();
+                seen.moves > 0 || seen.chooser.is_some() || !seen.errors.is_empty()
+            };
+            if elsewhere || !self.agent.question.borrow().is_null() {
+                return out;
+            }
+            // Si no contesta, es que se fue con la página.
+            let Ok(seen) = self.js_on(watch, "felt", &[], true).await else { return out };
+            if seen["changed"] == true || seen["blind"] == true || seen.is_null() {
+                return out;
+            }
+            if start.elapsed() > ms(700) {
+                out += if touch.disabled {
+                    " It is disabled, and nothing changed."
+                } else if seen["own"] == true {
+                    " Only the element itself changed."
+                } else {
+                    " Nothing in the page changed after that: check that it did what you expected."
+                };
+                return out;
+            }
+            sleep(ms(90)).await;
+        }
+    }
+
+    /// Avisos a la vista cuyo texto no esté en `old`.
+    async fn notices(&self, old: &[String]) -> Vec<Notice> {
+        let sure = self.agent.seen.lock().unwrap().pages > 0;
+        let found = timeout(ms(1_500), self.js(&format!("notices({}, {sure})", json!(old)))).await;
+        found.ok().and_then(Result::ok).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
     }
 
     /// Dedos sobre la pantalla del teléfono. El navegador los quiere en píxeles de la ventana y, si la
@@ -284,17 +533,30 @@ impl Phone {
     /// Espera a que termine lo que empezó la última acción: cargas, llamadas y animaciones.
     pub(super) async fn settle(&self) {
         let start = Instant::now();
+        // Lo que dice una pantalla de carga puede cambiar mientras avanza: solo importa cuál es.
+        let which = |v: &Value| v["veil"].as_str().map(|t| t.split(" \"").next().unwrap_or_default().to_string());
+        let stuck = self.agent.veil.lock().unwrap().clone();
+        let mut veil: Option<String> = None;
         sleep(ms(70)).await;
         loop {
-            let limit = if *self.agent.loading.borrow() { 12_000 } else { 2_600 };
+            let limit = match &veil {
+                _ if *self.agent.loading.borrow() => 12_000,
+                Some(_) if veil != stuck => 10_000,
+                _ => 2_600,
+            };
             if self.agent.blocked().is_some() || start.elapsed() > ms(limit) {
-                return;
+                break;
             }
-            if self.agent.quiet() && !matches!(timeout(ms(400), self.js("moving()")).await, Ok(Ok(Value::Bool(true)))) {
-                return;
+            if self.agent.quiet() {
+                let state = timeout(ms(400), self.js("unready()")).await.ok().and_then(Result::ok).unwrap_or_default();
+                veil = which(&state);
+                if state["moving"] != true && (veil.is_none() || veil == stuck) {
+                    break;
+                }
             }
             sleep(ms(45)).await;
         }
+        *self.agent.veil.lock().unwrap() = veil;
     }
 
     /// Espera a que se abra la página pedida, o a que quede claro que no lo hará.
@@ -319,9 +581,10 @@ impl Phone {
     }
 
     /// Hace algo en la página, espera a que se calme y cuenta qué cambió.
-    async fn act<F>(self: &Arc<Self>, tool: &str, doing: &str, picture: bool, work: F) -> Result<Reply>
+    async fn act<T, F>(self: &Arc<Self>, tool: &str, doing: &str, picture: bool, work: F) -> Result<Reply>
     where
-        F: Future<Output = Result<String>>,
+        T: Into<Said>,
+        F: Future<Output = Result<T>>,
     {
         let _turn = self.agent.turn.lock().await;
         let _busy = self.busy(doing);
@@ -332,11 +595,37 @@ impl Phone {
         self.page("Page.setInterceptFileChooserDialog", json!({"enabled": true})).await?;
         let _native = NativeChooser(self.clone());
         *self.agent.pinched.lock().unwrap() = num(&self.js("screen()").await?["scale"]).max(0.1);
+        // Los avisos nuevos se cuentan, y el video se acerca a ellos: también en los otros teléfonos que salen.
+        let mut crowd = vec![(self.clone(), vec![])];
+        crowd.extend(self.costars().into_iter().map(|p| (p, vec![])));
+        for (phone, old) in &mut crowd {
+            *old = phone.notices(&[]).await.into_iter().map(|n| n.text).collect();
+        }
+        let watch = self.js_ref("watch()").await.ok();
         let scene = self.scene(tool);
-        let said = work.await?;
+        let mut said: Said = work.await?.into();
         self.settle().await;
+        if let Some(touch) = &said.touch {
+            said.text += &self.outcome(touch, watch.as_deref()).await;
+        }
+        if let Some(watch) = &watch {
+            let _ = self.js_on(watch, "felt", &[true.into()], true).await;
+        }
+        for (phone, old) in &crowd {
+            let mut news = phone.notices(old).await;
+            // Un aviso puede tardar un poco más, y en el video debe verse. Esta espera no saldrá en él.
+            if news.is_empty() && phone.filmed() {
+                sleep(ms(400)).await;
+                news = phone.notices(old).await;
+            }
+            for notice in news {
+                phone.film("notice", json!({"text": notice.text, "zone": notice.zone}));
+                let place = if phone.id == self.id { String::new() } else { format!(" in \"{}\"", phone.record().name) };
+                said.text += &format!("\nNew on screen{place}: \"{}\"", notice.text);
+            }
+        }
         drop(scene);
-        self.tell(said, &before, picture).await
+        self.tell(said.text, &before, picture).await
     }
 
     /// Lo que pasó desde que empezó la acción.
@@ -358,6 +647,8 @@ impl Phone {
         }
         if *self.agent.loading.borrow() {
             out.push("The page is still loading.".into());
+        } else if let Some(veil) = screen["veil"].as_str() {
+            out.push(format!("A loading screen still covers the page: {veil}. Actions wait for it, or use wait."));
         }
         if !calls.is_empty() {
             let more = calls.len().saturating_sub(10);
@@ -388,6 +679,34 @@ impl Phone {
     async fn picture(&self) -> Result<(&'static str, String)> {
         let s = self.js("screen()").await?;
         Ok(("image/png", self.shoot(&s, Area::visible(&s), 1.0, false).await?))
+    }
+
+    /// Si la página se desplaza por dentro de una caja, le hace creer que la pantalla es tan alta como todo su
+    /// contenido. Devuelve quien lo deshace, o qué caja no se dejó.
+    async fn unroll(self: &Arc<Self>) -> Result<std::result::Result<Option<Unrolled>, String>> {
+        let metrics = self.agent.metrics.lock().unwrap().clone();
+        let (Ok(inner), Some(mut height)) = (self.js_ref("inner()").await, metrics["height"].as_f64()) else { return Ok(Ok(None)) };
+        let first = self.js_on(&inner, "hidden", &[], true).await?;
+        let undo = Unrolled(self.clone(), metrics.clone());
+        let mut left = num(&first["left"]);
+        for _ in 0..4 {
+            height = (height + left).min(15_000.0);
+            let mut taller = metrics.clone();
+            taller["height"] = (height.ceil() as u64).into();
+            self.page("Emulation.setDeviceMetricsOverride", taller).await?;
+            sleep(ms(150)).await;
+            self.js("eager()").await?;
+            let now = num(&self.js_on(&inner, "hidden", &[], true).await?["left"]);
+            if now < 2.0 || height >= 15_000.0 {
+                return Ok(Ok(Some(undo)));
+            }
+            if now >= left {
+                break;
+            }
+            left = now;
+        }
+        undo.done().await;
+        Ok(Err(first["what"].as_str().unwrap_or_default().into()))
     }
 
     /// Fotografía una zona del documento con `k` píxeles por cada píxel CSS de la pantalla. `beyond`
@@ -452,6 +771,33 @@ impl Drop for Lift<'_> {
     fn drop(&mut self) {
         if let Some(site) = self.0.and_then(|p| p.site().ok()) {
             tauri::async_runtime::spawn(async move { cdp::call(&site, "Input.dispatchTouchEvent", json!({"type": "touchCancel", "touchPoints": []})).await });
+        }
+    }
+}
+
+/// Devuelve la pantalla a su alto, aunque la captura se abandone a medias.
+struct Unrolled(Arc<Phone>, Value);
+
+impl Unrolled {
+    fn restore(&self) -> impl Future<Output = ()> + Send + 'static {
+        let (site, metrics) = (self.0.site(), self.1.clone());
+        async move {
+            if let Ok(site) = site {
+                let _ = cdp::call(&site, "Emulation.setDeviceMetricsOverride", metrics).await;
+            }
+        }
+    }
+
+    async fn done(mut self) {
+        self.restore().await;
+        self.1 = Value::Null;
+    }
+}
+
+impl Drop for Unrolled {
+    fn drop(&mut self) {
+        if !self.1.is_null() {
+            tauri::async_runtime::spawn(self.restore());
         }
     }
 }
@@ -737,6 +1083,14 @@ pub async fn screenshot(call: &Call, a: Screenshot) -> Result<Reply> {
         best = both["full"].as_str().unwrap_or_default().into();
     } else if a.full_page {
         phone.js("eager()").await?;
+        let _blind = phone.blind();
+        let unrolled = match phone.unroll().await? {
+            Ok(undo) => undo,
+            Err(what) => {
+                said.push(format!("This page scrolls inside {what}, which has a fixed height, so only what is in view is shown. For the rest, scroll with inside and take one image per screen."));
+                None
+            }
+        };
         let s = phone.js("screen()").await?;
         let page = Area { x: 0.0, y: 0.0, w: num(&s["w"]) / num(&s["scale"]).max(0.01), h: num(&s["tall"]) };
         let count = ((page.h / SLICE).ceil() as usize).clamp(1, SLICES);
@@ -750,10 +1104,13 @@ pub async fn screenshot(call: &Call, a: Screenshot) -> Result<Reply> {
         // El navegador no fotografía más de 16.384 píxeles de alto.
         let k = num(&s["ratio"]).min(16_000.0 / page.h);
         best = if file.is_some() { phone.shoot(&s, page, k / num(&s["scale"]).max(0.01), true).await? } else { String::new() };
+        if let Some(undo) = unrolled {
+            undo.done().await;
+        }
     } else {
         let mut zone = None;
         if let Some(target) = &a.target {
-            zone = match phone.locate(target).await? {
+            zone = match phone.insist(|| phone.locate(target, None)).await? {
                 Spot::Point(x, y) => {
                     let s = phone.js("screen()").await?;
                     let (v, scale) = (Area::visible(&s), num(&s["scale"]).max(0.01));
@@ -799,8 +1156,8 @@ pub async fn screenshot(call: &Call, a: Screenshot) -> Result<Reply> {
     }
     if let Some(file) = file {
         let bytes = base64::engine::general_purpose::STANDARD.decode(best).map_err(|e| e.to_string())?;
-        std::fs::write(&file, bytes).map_err(|e| format!("The image can't be saved in {}: {e}", file.display()))?;
-        said.push(format!("Saved to {}", file.display()));
+        std::fs::write(&file, bytes).map_err(|e| format!("The image can't be saved in {}: {e}", call.say(&file)))?;
+        said.push(format!("Saved to {}", call.say(&file)));
     }
     reply.text = said.join("\n");
     Ok(reply)
@@ -903,6 +1260,7 @@ const LONG: u64 = 500;
 pub struct Tap {
     phone: Option<String>,
     target: String,
+    inside: Option<String>,
     #[serde(default)]
     double: bool,
     hold_ms: Option<u64>,
@@ -914,25 +1272,10 @@ pub async fn tap(call: &Call, a: Tap) -> Result<Reply> {
     let phone = call.phone(&a.phone).await?;
     let doing = format!("Toca{}", named(&a.target));
     let work = async {
-        let (x, y, what) = phone.point(&a.target).await?;
-        for i in 0..if a.double { 2 } else { 1 } {
-            if i > 0 {
-                sleep(ms(80)).await;
-            }
-            let lift = Lift(Some(&phone));
-            phone.touch("touchStart", &[(x, y)]).await?;
-            let hold = a.hold_ms.unwrap_or(if phone.filmed() { 90 } else { 20 }).min(10_000);
-            sleep(ms(hold.min(LONG))).await;
-            if hold >= LONG {
-                let android = phone.user_agent.lock().unwrap()["userAgentMetadata"].is_object();
-                // Un aviso abierto por la propia pulsación deja la página detenida, y no es un fallo.
-                let _ = phone.js(&format!("hold({x}, {y}, {android})")).await;
-                sleep(ms(hold - LONG)).await;
-            }
-            lift.done().await?;
-        }
+        let hold = a.hold_ms.unwrap_or(if phone.filmed() { 90 } else { 20 }).min(10_000);
+        let (Aim { x, y, what, .. }, touch) = phone.press(&a.target, a.inside.as_deref(), None, hold, if a.double { 2 } else { 1 }).await?;
         let how = if a.double { "Double-tapped" } else if a.hold_ms.is_some() { "Long-pressed" } else { "Tapped" };
-        Ok(format!("{how} {what}{}{}.", if what.is_empty() { "" } else { " at " }, at(x, y)))
+        Ok(Said { text: format!("{how} {what}{}{}.", if what.is_empty() { "" } else { " at " }, at(x, y)), touch: Some(touch) })
     };
     phone.act("tap", &doing, a.screenshot, work).await
 }
@@ -943,6 +1286,7 @@ pub struct Write {
     phone: Option<String>,
     text: String,
     into: Option<String>,
+    inside: Option<String>,
     #[serde(default)]
     append: bool,
     #[serde(default)]
@@ -957,9 +1301,19 @@ pub async fn write(call: &Call, a: Write) -> Result<Reply> {
     let work = async {
         let mut said = format!("Typed {} characters", a.text.chars().count());
         if let Some(into) = &a.into {
-            let object = match phone.locate(into).await? {
-                Spot::Element(object, _) => object,
-                Spot::Point(x, y) => {
+            let inside = a.inside.as_deref();
+            let mut aim = None;
+            let object = match phone.point(into, inside).await {
+                Ok(Aim { object: Some(object), x, y, what, disabled }) => {
+                    aim = Some(Aim { object: Some(object.clone()), x, y, what, disabled });
+                    object
+                }
+                Err(why) => match phone.locate(into, inside).await {
+                    // Está, pero no se puede tocar: algunos campos se esconden tras otra cosa y se rellenan igual.
+                    Ok(Spot::Element(object, _)) => object,
+                    _ => return Err(why),
+                },
+                Ok(Aim { x, y, .. }) => {
                     phone.touch("touchStart", &[(x, y)]).await?;
                     phone.touch("touchEnd", &[]).await?;
                     phone.settle().await;
@@ -967,7 +1321,6 @@ pub async fn write(call: &Call, a: Write) -> Result<Reply> {
                     active["result"]["objectId"].as_str().ok_or("There is no text field there")?.into()
                 }
             };
-            let aimed = phone.js_on(&object, "aim", &[phone.filmed().into()], true).await?;
             let state = phone.js_on(&object, "fill", &[a.text.clone().into(), a.append.into()], true).await?;
             if let Some(problem) = state["problem"].as_str() {
                 return Err(format!("Nothing was typed: {problem}."));
@@ -976,10 +1329,8 @@ pub async fn write(call: &Call, a: Write) -> Result<Reply> {
                 return Ok(format!("{done}."));
             }
             // Tocarlo, y no solo enfocarlo, deja que la página reaccione como en un teléfono.
-            if let (Some(x), Some(y)) = (aimed["x"].as_f64(), aimed["y"].as_f64()) {
-                phone.touch("touchStart", &[(x, y)]).await?;
-                sleep(ms(if phone.filmed() { 80 } else { 10 })).await;
-                phone.touch("touchEnd", &[]).await?;
+            if aim.is_some() {
+                phone.press(into, inside, aim, if phone.filmed() { 80 } else { 10 }, 1).await?;
                 sleep(ms(if phone.filmed() { 250 } else { 60 })).await;
                 let ready = phone.js_on(&object, "fill", &[a.text.clone().into(), a.append.into()], true).await?;
                 if ready["full"] == true && a.text.is_empty() {
@@ -987,6 +1338,8 @@ pub async fn write(call: &Call, a: Write) -> Result<Reply> {
                 }
             }
             said += &format!(" in {}", state["what"].as_str().unwrap_or_default());
+        } else if a.inside.is_some() {
+            return Err("inside says where to look for into: give both.".into());
         }
         phone.letters(&a.text).await?;
         if a.submit {
@@ -1043,7 +1396,7 @@ pub async fn scroll(call: &Call, a: Scroll) -> Result<Reply> {
                 let p = phone.js(&format!("reveal({}, {smooth})", json!(to))).await?;
                 return Ok(format!("Scrolled to the {to}. {}", shown(&p)));
             }
-            let Spot::Element(object, name) = phone.locate(to).await? else { return Err("Give an element, top or bottom; to move by pixels use direction and amount.".into()) };
+            let Spot::Element(object, name) = phone.insist(|| phone.locate(to, None)).await? else { return Err("Give an element, top or bottom; to move by pixels use direction and amount.".into()) };
             let p = phone.js_on(&object, "reveal", &[Value::Null, smooth.into()], true).await?;
             return Ok(format!("Scrolled to {name}. {}", shown(&p)));
         }
@@ -1061,7 +1414,7 @@ pub async fn scroll(call: &Call, a: Scroll) -> Result<Reply> {
         // Zona interna que se pidió desplazar, o la página.
         let inside = match &a.inside {
             None => None,
-            Some(t) => Some(match phone.locate(t).await? {
+            Some(t) => Some(match phone.insist(|| phone.locate(t, None)).await? {
                 Spot::Element(object, _) => {
                     phone.js_on(&object, "aim", &[smooth.into()], true).await?;
                     object
@@ -1118,9 +1471,9 @@ pub struct Drag {
 pub async fn drag(call: &Call, a: Drag) -> Result<Reply> {
     let phone = call.phone(&a.phone).await?;
     let work = async {
-        let (x, y, what) = phone.point(&a.from).await?;
+        let Aim { x, y, what, .. } = phone.point(&a.from, None).await?;
         // El destino no se trae a la vista: movería el origen.
-        let (tx, ty) = match phone.locate(&a.to).await? {
+        let (tx, ty) = match phone.locate(&a.to, None).await? {
             Spot::Point(x, y) => (x, y),
             Spot::Element(object, name) => {
                 let at = phone.js_on(&object, "aim", &[], true).await?;
@@ -1161,7 +1514,7 @@ pub async fn pinch(call: &Call, a: Pinch) -> Result<Reply> {
         let screen = phone.js("screen()").await?;
         let (w, h) = (num(&screen["w"]).max(1.0), num(&screen["h"]).max(1.0));
         let (x, y) = match &a.at {
-            Some(t) => phone.point(t).await.map(|(x, y, _)| (x, y))?,
+            Some(t) => phone.point(t, None).await.map(|a| (a.x, a.y))?,
             None => (w / 2.0, h / 2.0),
         };
         // Separación de los dedos al más abierto: la que cabe alrededor del punto.
@@ -1267,10 +1620,10 @@ pub async fn upload(call: &Call, a: Upload) -> Result<Reply> {
     let phone = call.phone(&a.phone).await?;
     let files: Vec<_> = a.files.iter().map(|f| call.path(f)).collect();
     if let Some(missing) = files.iter().find(|f| !f.is_file()) {
-        return Err(format!("There is no file {}", missing.display()));
+        return Err(format!("There is no file {}", call.say(missing)));
     }
     let work = async {
-        let field = match phone.locate(&a.target).await? {
+        let field = match phone.insist(|| phone.locate(&a.target, None)).await? {
             Spot::Element(object, _) => phone.js_on(&object, "files", &[], false).await?.as_str().map(|id| json!({"objectId": id})),
             Spot::Point(..) => None,
         };
@@ -1278,9 +1631,7 @@ pub async fn upload(call: &Call, a: Upload) -> Result<Reply> {
             Some(field) => field,
             None => {
                 // Un botón que abre el selector de archivos: se toca y se espera su petición.
-                let (x, y, _) = phone.point(&a.target).await?;
-                phone.touch("touchStart", &[(x, y)]).await?;
-                phone.touch("touchEnd", &[]).await?;
+                phone.press(&a.target, None, None, 20, 1).await?;
                 let mut asked = None;
                 for _ in 0..40 {
                     asked = phone.agent.seen.lock().unwrap().chooser.take();

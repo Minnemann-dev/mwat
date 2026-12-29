@@ -126,4 +126,46 @@ const every = (m, step = 1 / 30) => Array.from({ length: Math.floor(m.length / s
   const m = edit(script([]));
   assert.ok(m.length > 2 && m.at(0).phones[0].frame !== undefined && m.moments(8).length >= 2);
 }
+{ // Un aviso nuevo se ve de cerca y el tiempo se detiene para leerlo.
+  const zone = [16, 12, 370, 44], sign = { t: 10.5, phone: 0, kind: "notice", text: "Candado asignado a Ana, ya puede abrirlo", zone };
+  const plain = edit(script(tap(10, 200, 500))), m = edit(script([...tap(10, 200, 500), sign]));
+  assert.ok(m.length > plain.length + 0.5, `se detiene para leer: ${m.length} y ${plain.length}`);
+  const read = every(m).filter((o) => { const { view, phones: [p] } = m.at(o); const y = p.box.y + (p.box.g.my + p.box.g.site.y + 34) * p.box.k; return view.w < 0.9 && Math.abs(y - view.cy) < (m.stage.area.h * view.w) / 2; }).length / 30;
+  assert.ok(read > 1.4, `se lee ${read} s`);
+  const still = edit(script([...tap(10, 200, 500), sign]), { zoom: "none" });
+  assert.ok(every(still).every((o) => still.at(o).view.w === 1), "sin zoom, no se mueve");
+  assert.ok(m.moments(9).some((o) => m.at(o).view.w < 0.9), "la hoja lo enseña");
+}
+{ // El toque que no llegó a su sitio no se ve.
+  const m = edit(script(act("tap", 10, 11, touch(10.2, [200, 300]), { t: 10.22, phone: 0, kind: "miss" }, touch(10.23), touch(10.5, [200, 388]), touch(10.6))));
+  const fingers = every(m).flatMap((o) => m.at(o).phones[0].fingers);
+  assert.ok(fingers.length && fingers.every((f) => f.y === 388), "solo el bueno");
+}
+{ // Un teléfono destacado: los demás a oscuras, sus toques se acercan más y después vuelve a él.
+  const crew = [1, 2].flatMap((phone) => [look(0.1, { phone }), frame(0.5, { phone })]), at = (phone, events) => events.map((e) => ({ ...e, phone }));
+  for (const format of ["tall", "wide"]) {
+    const m = edit(script([...crew, { t: 5, phone: 1, kind: "camera", spot: true }, { t: 7, phone: 0, kind: "caption", text: "Ana" }, ...at(1, tap(10, 200, 300)), ...at(2, tap(40, 200, 300)), { t: 60, phone: 0, kind: "camera" }]), { format });
+    const close = m.at(m.shown(10.2)).view, still = edit(script([...crew, { t: 5, phone: 1, kind: "camera", spot: true }, { t: 7, phone: 0, kind: "caption", text: "Ana" }]), { format }), calm = still.at(still.length - 0.05).view;
+    assert.deepEqual(calm.dim.map((d) => d > 0.3), [true, false, true], `${format}: oscurece a los demás`);
+    assert.ok(close.w < calm.w * 0.9 && close.dim[0] > 0.3, `${format}: el toque se ve de cerca (${close.w} y ${calm.w})`);
+    const end = m.at(m.length - 0.05).view;
+    near(end.w, 1); assert.deepEqual(end.dim, [0, 0, 0]);
+  }
+}
+{ // Los capítulos van uno tras otro, cada uno con sus teléfonos, y se funden.
+  const one = { ...script([{ t: 5, phone: 0, kind: "caption", text: "Uno" }, ...tap(10, 200, 300)], 1, 20), name: "uno" };
+  const two = { begin: 50, end: 70, name: "dos", events: [look(50), frame(50.1), look(50, { phone: 1 }), frame(50.1, { phone: 1 }), { t: 52, phone: 0, kind: "caption", text: "Dos" }] };
+  const m = edit({ chapters: [one, two] });
+  assert.equal(m.starts.length, 2);
+  assert.equal(m.at(1).phones.length, 1); assert.equal(m.at(m.starts[1] + 1).phones.length, 2);
+  assert.ok(m.at(m.starts[1] + 0.1).over?.k > 0 && !m.at(m.starts[1] + 1).over, "se funden");
+  assert.ok(!every(m).some((o) => m.at(o).captions.some((c) => c.text === "Dos") && o < m.starts[1]), "cada rótulo en su capítulo");
+  const seen = m.moments(16).map((o) => m.at(o).captions[0]?.text);
+  assert.ok(seen.includes("Uno") && seen.includes("Dos"), "la hoja enseña todos los rótulos");
+}
+{ // Con muchos rótulos, la hoja los enseña todos antes que los pasos.
+  const events = Array.from({ length: 10 }, (_, i) => [{ t: 5 + i * 10, phone: 0, kind: "caption", text: `Rótulo ${i}` }, ...tap(6 + i * 10, 200, 300), ...tap(9 + i * 10, 200, 300)]).flat();
+  const m = edit(script(events, 1, 120)), seen = new Set(m.moments(16).map((o) => m.at(o).captions.find((c) => c.k > 0.9)?.text));
+  assert.equal([...seen].filter(Boolean).length, 10);
+}
 console.log("montaje bien");

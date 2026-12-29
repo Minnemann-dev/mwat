@@ -13,7 +13,7 @@ If no address was given, find it: look in the project for the dev server and its
 
 ## 2. Use it like a person
 - Go through each flow with `tap`, `type` and `scroll`. Don't shortcut it with `evaluate` or by opening inner addresses: broken buttons are found by pressing them.
-- Read what each action reports. An API error, a console error or a tap on something covered is a finding, even if the screen looks fine.
+- Read what each action reports. An API error, a console error, a tap on something covered or one after which nothing changed is a finding, even if the screen looks fine.
 - Take a screenshot at each step that changes the screen, and actually look at it: cut text, overlaps, things under the notch or the home bar, empty states, wrong language.
 - Then try what users do by accident: empty and wrong values, double tap on the submit button, going back halfway, reloading.
 

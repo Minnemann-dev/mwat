@@ -27,6 +27,8 @@ use windows::Win32::Storage::FileSystem::{FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_
 
 /// Lo más que dura una grabación que nadie detiene, en segundos.
 const LONGEST: f64 = 900.0;
+/// Primera regla de lo que oculta cosas, para reconocerlo y quitarlo.
+const CONCEALED: &str = ":root{--mwat-hidden:1}";
 
 fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
@@ -42,9 +44,9 @@ fn size(jpeg: &[u8]) -> Option<(f64, f64)> {
     Some((word(at + 7)?.into(), word(at + 5)?.into()))
 }
 
-/// Una grabación, en curso o terminada. La última se conserva para poder montarla de otra forma.
+/// Una grabación, en curso o terminada. La última se conserva para poder montarla de otra forma o
+/// repetir una de sus partes.
 pub struct Film {
-    pub phones: Vec<String>,
     /// La empezó el usuario, y no la IA.
     pub by_hand: bool,
     /// Hora desde la que se cuenta todo lo demás.
@@ -52,6 +54,10 @@ pub struct Film {
     /// Los cuadros, uno tras otro. Windows borra el archivo al cerrarlo, aunque la app se caiga.
     tape: File,
     log: Mutex<Log>,
+    /// Selectores de lo que no debe salir, como una barra de depuración.
+    hide: Vec<String>,
+    /// Cómo se montó la última vez.
+    options: Mutex<Value>,
     /// Archivos que está escribiendo el montaje, y cuánto lleva hecho.
     output: Mutex<HashMap<String, File>>,
     pub progress: watch::Sender<f64>,
@@ -64,28 +70,86 @@ struct Log {
     size: u64,
     /// Dónde empieza cada cuadro y cuánto ocupa.
     cuts: Vec<(u64, usize)>,
+    /// Lo ya grabado, en orden.
+    chapters: Vec<Chapter>,
+    /// Lo que se está grabando. Al terminar ocupa el lugar del que se llame igual, si lo hay.
+    live: Option<Chapter>,
+}
+
+/// Una parte de la grabación, que se puede repetir sin tocar las demás.
+#[derive(Clone, Default)]
+struct Chapter {
+    name: String,
+    phones: Vec<String>,
     events: Vec<Value>,
     begin: f64,
-    end: Option<f64>,
+    end: f64,
+}
+
+/// Qué hacer con lo que se está grabando al cortar.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Cut {
+    Keep,
+    Drop,
+    /// Se conserva, salvo que fuera a sustituir a una toma terminada.
+    Spare,
 }
 
 impl Film {
-    fn new(phones: Vec<String>, by_hand: bool) -> std::io::Result<Self> {
+    fn new(by_hand: bool, hide: Vec<String>) -> std::io::Result<Self> {
         let path = std::env::temp_dir().join(format!("mwat-{}.film", uuid::Uuid::new_v4().simple()));
         let tape = OpenOptions::new().read(true).write(true).create_new(true)
             .share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0)
             .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
             .open(path)?;
-        Ok(Self { phones, by_hand, epoch: now(), tape, log: Default::default(), output: Default::default(), progress: Default::default(), saved: Default::default() })
+        Ok(Self { by_hand, epoch: now(), tape, log: Default::default(), hide, options: Default::default(), output: Default::default(), progress: Default::default(), saved: Default::default() })
     }
 
     pub fn rolling(&self) -> bool {
-        self.log.lock().unwrap().end.is_none()
+        self.log.lock().unwrap().live.is_some()
     }
 
     /// Lleva grabando más de lo razonable.
     pub fn expired(&self) -> bool {
-        now() - self.epoch > LONGEST
+        self.log.lock().unwrap().live.as_ref().is_some_and(|c| now() - self.epoch - c.begin > LONGEST)
+    }
+
+    /// Los teléfonos que se están grabando.
+    fn cast(&self) -> Vec<String> {
+        self.log.lock().unwrap().live.as_ref().map(|c| c.phones.clone()).unwrap_or_default()
+    }
+
+    /// Todos los que salen en alguna parte.
+    fn everyone(&self) -> Vec<String> {
+        let log = self.log.lock().unwrap();
+        log.live.iter().chain(&log.chapters).flat_map(|c| c.phones.clone()).collect()
+    }
+
+    fn titles(&self) -> Vec<String> {
+        self.log.lock().unwrap().chapters.iter().map(|c| c.name.clone()).collect()
+    }
+
+    /// Termina una parte y empieza otra sin dejar de grabar: sigue lo que se ve ahora.
+    fn turn_page(&self, name: String, keep: bool) {
+        let t = now() - self.epoch;
+        let mut log = self.log.lock().unwrap();
+        let Some(mut old) = log.live.take() else { return };
+        let mut events = vec![];
+        for phone in 0..old.phones.len() {
+            for kind in ["look", "frame", "dialog"] {
+                if let Some(e) = old.events.iter().rev().find(|e| e["kind"] == kind && e["phone"] == phone) {
+                    let mut e = e.clone();
+                    e["t"] = t.into();
+                    events.push(e);
+                }
+            }
+        }
+        let next = Chapter { name, phones: old.phones.clone(), events, begin: t, end: t };
+        old.end = t;
+        if keep {
+            log.file(old);
+        }
+        log.live = Some(next);
     }
 
     /// Anota algo que acaba de pasar.
@@ -93,9 +157,8 @@ impl Film {
         event["t"] = (now() - self.epoch).into();
         event["phone"] = phone.into();
         event["kind"] = kind.into();
-        let mut log = self.log.lock().unwrap();
-        if log.end.is_none() {
-            log.events.push(event);
+        if let Some(live) = &mut self.log.lock().unwrap().live {
+            live.events.push(event);
         }
     }
 
@@ -107,7 +170,7 @@ impl Film {
         }
         let mut log = self.log.lock().unwrap();
         let at = log.size;
-        if log.end.is_some() || !self.tape.seek_write(picture, at).is_ok_and(|n| n == picture.len()) {
+        if log.live.is_none() || !self.tape.seek_write(picture, at).is_ok_and(|n| n == picture.len()) {
             return;
         }
         let n = log.cuts.len();
@@ -115,17 +178,23 @@ impl Film {
         log.size += picture.len() as u64;
         // La hora del cuadro es la de cuando se dibujó, no la de cuando llegó.
         let t = info["timestamp"].as_f64().map_or(now(), |t| t.min(now())) - self.epoch;
-        log.events.push(json!({"t": t, "phone": phone, "kind": "frame", "n": n, "w": info["deviceWidth"], "h": info["deviceHeight"]}));
+        if let Some(live) = &mut log.live {
+            live.events.push(json!({"t": t, "phone": phone, "kind": "frame", "n": n, "w": info["deviceWidth"], "h": info["deviceHeight"]}));
+        }
     }
 
     fn frames(&self, phone: usize) -> usize {
-        self.log.lock().unwrap().events.iter().filter(|e| e["kind"] == "frame" && e["phone"] == phone).count()
+        let log = self.log.lock().unwrap();
+        log.live.iter().flat_map(|c| &c.events).filter(|e| e["kind"] == "frame" && e["phone"] == phone).count()
     }
 
     /// Todo lo ocurrido, para el montaje.
     pub fn script(&self) -> Value {
         let log = self.log.lock().unwrap();
-        json!({"events": log.events, "begin": log.begin, "end": log.end.unwrap_or(now() - self.epoch)})
+        // La parte que aún se graba no se monta; solo la miran las pruebas.
+        let live = log.live.iter().filter(|_| cfg!(debug_assertions));
+        let tell = |c: &Chapter| json!({"name": c.name, "events": c.events, "begin": c.begin, "end": c.end});
+        json!({"chapters": log.chapters.iter().map(tell).collect::<Vec<_>>(), "live": live.map(tell).next()})
     }
 
     pub fn picture(&self, n: usize) -> Result<Vec<u8>> {
@@ -149,6 +218,16 @@ impl Film {
     }
 }
 
+impl Log {
+    /// Guarda una parte terminada en su sitio.
+    fn file(&mut self, chapter: Chapter) {
+        match self.chapters.iter_mut().find(|c| c.name == chapter.name) {
+            Some(old) => *old = chapter,
+            None => self.chapters.push(chapter),
+        }
+    }
+}
+
 /// Lo que un teléfono aporta a la grabación.
 #[derive(Default)]
 pub struct Reel {
@@ -162,6 +241,8 @@ pub struct Reel {
     blind: Mutex<f64>,
     /// Píxeles que se dibujan por cada píxel CSS.
     pub sharp: Mutex<f64>,
+    /// Lo que oculta cosas en cada página que se abre, para quitarlo al terminar.
+    veil: Mutex<Option<String>>,
 }
 
 impl Reel {
@@ -232,6 +313,34 @@ impl Phone {
         }
     }
 
+    /// Los otros teléfonos que se están grabando.
+    pub(super) fn costars(&self) -> Vec<Arc<Phone>> {
+        let cast = self.agent.reel.film().map(|(f, _)| f.cast()).unwrap_or_default();
+        cast.iter().filter(|id| **id != self.id).filter_map(|id| self.state().phone(id)).collect()
+    }
+
+    /// Oculta en este sitio lo que cumpla unos selectores, también en las páginas que abra después.
+    async fn conceal(&self, hide: &[String]) -> Result<()> {
+        if hide.is_empty() {
+            return Ok(());
+        }
+        let rules: String = hide.iter().map(|css| format!("{css}{{display:none!important}}")).collect();
+        let code = format!("(() => {{ const s = new CSSStyleSheet(); s.replaceSync({}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }})()", json!(format!("{CONCEALED}{rules}")));
+        let added = self.page("Page.addScriptToEvaluateOnNewDocument", json!({"source": code})).await?;
+        *self.agent.reel.veil.lock().unwrap() = added["identifier"].as_str().map(Into::into);
+        self.page("Runtime.evaluate", json!({"expression": code})).await.map(drop)
+    }
+
+    async fn reveal(&self) {
+        let Some(id) = self.agent.reel.veil.lock().unwrap().take() else { return };
+        if let Ok(site) = self.site() {
+            let _ = cdp::call(&site, "Page.removeScriptToEvaluateOnNewDocument", json!({"identifier": id})).await;
+            let code = "document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => !s.cssRules[0]?.cssText.includes('--mwat-hidden'))";
+            // Con un aviso abierto, la página no contestaría.
+            let _ = tokio::time::timeout(Duration::from_secs(1), cdp::call(&site, "Runtime.evaluate", json!({"expression": code}))).await;
+        }
+    }
+
     /// Deja de grabar este teléfono y le devuelve su aspecto normal.
     async fn unfilm(&self) {
         *self.agent.reel.film.lock().unwrap() = None;
@@ -240,6 +349,7 @@ impl Phone {
         if let Ok(site) = self.site() {
             let _ = cdp::call(&site, "Page.stopScreencast", json!({})).await;
         }
+        self.reveal().await;
         let _ = self.ui("mwat.film(false)").await;
     }
 }
@@ -251,18 +361,22 @@ impl super::Control {
     }
 }
 
-/// Termina la grabación en curso, si la hay. Queda guardada para montarla.
-pub async fn cut(app: &tauri::AppHandle) -> Option<Arc<Film>> {
+/// Termina lo que se esté grabando, si hay algo. Queda guardado para montarlo.
+pub async fn cut(app: &tauri::AppHandle, how: Cut) -> Option<Arc<Film>> {
     let state = app.state::<App>();
     let film = state.control.film()?;
-    {
+    let phones = {
         let mut log = film.log.lock().unwrap();
-        if log.end.is_some() {
-            return Some(film.clone());
+        let Some(mut live) = log.live.take() else { return Some(film.clone()) };
+        live.end = now() - film.epoch;
+        let phones = live.phones.clone();
+        let again = log.chapters.iter().any(|c| c.name == live.name);
+        if how == Cut::Keep || how == Cut::Spare && !again {
+            log.file(live);
         }
-        log.end = Some(now() - film.epoch);
-    }
-    for id in &film.phones {
+        phones
+    };
+    for id in &phones {
         if let Some(phone) = state.phone(id) {
             phone.unfilm().await;
         }
@@ -270,13 +384,20 @@ pub async fn cut(app: &tauri::AppHandle) -> Option<Arc<Film>> {
     Some(film)
 }
 
-/// Empieza a grabar unos teléfonos que ya tienen una página abierta.
-pub async fn roll(app: &tauri::AppHandle, phones: &[Arc<Phone>], by_hand: bool) -> Result<Arc<Film>> {
-    let film = Film::new(phones.iter().map(|p| p.id.clone()).collect(), by_hand).map_err(|e| format!("The recording can't be saved: {e}"))?;
-    let film = Arc::new(film);
+/// Una grabación nueva, aún vacía.
+pub fn fresh(by_hand: bool, hide: Vec<String>) -> Result<Arc<Film>> {
+    Film::new(by_hand, hide).map(Arc::new).map_err(|e| format!("The recording can't be saved: {e}"))
+}
+
+/// Graba una parte de `film` con unos teléfonos que ya tienen una página abierta.
+pub async fn roll(app: &tauri::AppHandle, film: Arc<Film>, name: &str, phones: &[Arc<Phone>]) -> Result<()> {
+    let by_hand = film.by_hand;
+    let cast = phones.iter().map(|p| p.id.clone()).collect();
+    film.log.lock().unwrap().live = Some(Chapter { name: name.into(), phones: cast, begin: now() - film.epoch, ..Default::default() });
     *app.state::<App>().control.film.lock().unwrap() = Some(film.clone());
     let begin = async {
         for (i, phone) in phones.iter().enumerate() {
+            phone.conceal(&film.hide).await?;
             *phone.agent.reel.film.lock().unwrap() = Some((film.clone(), i));
             phone.ui(&format!("mwat.film(true, {by_hand})")).await?;
             phone.page("Page.startScreencast", json!({"format": "jpeg", "quality": 92})).await?;
@@ -294,12 +415,17 @@ pub async fn roll(app: &tauri::AppHandle, phones: &[Arc<Phone>], by_hand: bool) 
         Ok(())
     };
     if let Err(e) = begin.await {
-        cut(app).await;
-        *app.state::<App>().control.film.lock().unwrap() = None;
+        cut(app, Cut::Drop).await;
+        if film.titles().is_empty() {
+            *app.state::<App>().control.film.lock().unwrap() = None;
+        }
         return Err(e);
     }
-    film.log.lock().unwrap().begin = now() - film.epoch;
-    Ok(film)
+    let begin = now() - film.epoch;
+    if let Some(live) = &mut film.log.lock().unwrap().live {
+        live.begin = begin;
+    }
+    Ok(())
 }
 
 // --- Herramientas ------------------------------------------------------------
@@ -308,14 +434,13 @@ pub async fn roll(app: &tauri::AppHandle, phones: &[Arc<Phone>], by_hand: bool) 
 #[serde(deny_unknown_fields)]
 pub struct Start {
     phones: Option<Vec<String>>,
+    chapter: Option<String>,
+    #[serde(default)]
+    hide: Vec<String>,
 }
 
-pub async fn start(call: &Call, a: Start) -> Result<Reply> {
-    let state = call.app.state::<App>();
-    if state.control.film().is_some_and(|f| f.rolling()) {
-        return Err("A recording is already in progress. End it with record_stop.".into());
-    }
-    let names = a.phones.filter(|n| !n.is_empty()).map_or(vec![None], |n| n.into_iter().map(Some).collect());
+/// Los teléfonos que se nombraron, con una página abierta cada uno.
+async fn cast(call: &Call, names: Vec<Option<String>>) -> Result<Vec<Arc<Phone>>> {
     let mut phones: Vec<Arc<Phone>> = vec![];
     for name in &names {
         let phone = call.phone(name).await?;
@@ -324,15 +449,90 @@ pub async fn start(call: &Call, a: Start) -> Result<Reply> {
             phones.push(phone);
         }
     }
-    if phones.len() > 3 {
-        return Err("Up to 3 phones fit in a video.".into());
+    if phones.len() > 3 { Err("Up to 3 phones fit in a video.".into()) } else { Ok(phones) }
+}
+
+fn title(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 60 { Err("Give the chapter a name of up to 60 characters.".into()) } else { Ok(name.into()) }
+}
+
+pub async fn start(call: &Call, a: Start) -> Result<Reply> {
+    let state = call.app.state::<App>();
+    if state.control.film().is_some_and(|f| f.rolling()) {
+        return Err("A recording is already in progress. End it with record_stop.".into());
     }
-    roll(&call.app, &phones, false).await?;
+    let chapter = a.chapter.as_deref().map_or(Ok("1".into()), title)?;
+    let phones = cast(call, a.phones.filter(|n| !n.is_empty()).map_or(vec![None], |n| n.into_iter().map(Some).collect())).await?;
+    let mut absent = vec![];
+    for css in &a.hide {
+        let mut found = false;
+        for phone in &phones {
+            found |= phone.select(css).await.map_err(|_| format!("{css} is not a valid CSS selector"))?.is_some();
+        }
+        if !found {
+            absent.push(css.as_str());
+        }
+    }
+    let note = if absent.is_empty() { String::new() } else { format!(" Nothing matches {} right now; it will be hidden if it appears.", absent.join(", ")) };
+    roll(&call.app, fresh(false, a.hide.clone())?, &chapter, &phones).await?;
     let names: Vec<_> = phones.iter().map(|p| format!("\"{}\"", p.record().name)).collect();
     Ok(format!(
-        "Recording {}. From now on taps, typing and scrolling happen at a pace people can follow. The time you spend thinking or reading is cut out of the video, so take as long as you need. To hold the picture, use wait with seconds. End with record_stop.",
+        "Recording {}. From now on taps, typing and scrolling happen at a pace people can follow. The time you spend thinking or reading is cut out of the video, so take as long as you need. To hold the picture, use wait with seconds. In anything longer than a few steps, start each part with chapter: a mistake will cost only that part. End with record_stop.{note}",
         names.join(" and ")
     ).into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    name: Option<String>,
+    phones: Option<Vec<String>>,
+    #[serde(default)]
+    pause: bool,
+    #[serde(default)]
+    discard: bool,
+}
+
+/// Divide la grabación en partes: la siguiente, otra toma de una que ya está, o un alto.
+pub async fn chapter(call: &Call, a: Part) -> Result<Reply> {
+    if [a.name.is_some(), a.pause, a.discard].iter().filter(|o| **o).count() != 1 {
+        return Err("Give one of: name, to film a chapter; pause; or discard.".into());
+    }
+    let state = call.app.state::<App>();
+    let film = state.control.film().filter(|f| !f.by_hand).ok_or("There is no recording yet. Start with record_start.")?;
+    let list = || film.titles().iter().map(|t| format!("\"{t}\"")).collect::<Vec<_>>().join(", ");
+    let live = film.log.lock().unwrap().live.as_ref().map(|c| c.name.clone());
+    let Some(name) = a.name else {
+        let Some(live) = live else { return Err(format!("Nothing is being recorded now. Chapters kept: {}.", list())) };
+        cut(&call.app, if a.discard { Cut::Drop } else { Cut::Keep }).await;
+        let fate = if !a.discard { format!("\"{live}\" is kept") } else if film.titles().contains(&live) { format!("This take of \"{live}\" was thrown away; the previous one is still there") } else { format!("\"{live}\" was thrown away") };
+        let kept = if film.titles().is_empty() { "none yet".into() } else { list() };
+        return Ok(format!("{fate}. Not recording now: put the page where the next chapter begins, and call chapter with its name. Chapters kept: {kept}.").into());
+    };
+    let name = title(&name)?;
+    let again = film.titles().contains(&name);
+    let old = { let log = film.log.lock().unwrap(); log.chapters.iter().find(|c| c.name == name).or(log.live.as_ref()).or(log.chapters.last()).map(|c| c.phones.clone()).unwrap_or_default() };
+    let wanted = match a.phones.filter(|p| !p.is_empty()) {
+        Some(names) => names.into_iter().map(Some).collect(),
+        None => old.into_iter().map(Some).collect(),
+    };
+    let phones = cast(call, wanted).await?;
+    let same = live.is_some() && film.cast() == phones.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+    let restart = live.as_ref() == Some(&name);
+    if same {
+        film.turn_page(name.clone(), !restart);
+    } else {
+        cut(&call.app, if restart { Cut::Drop } else { Cut::Keep }).await;
+        roll(&call.app, film.clone(), &name, &phones).await?;
+    }
+    Ok(if restart {
+        format!("Recording \"{name}\" again from what is on screen now. What had been filmed of it was thrown away.")
+    } else if again {
+        format!("Recording \"{name}\" again. This take will replace the previous one, in its place.")
+    } else {
+        format!("Recording \"{name}\".")
+    }.into())
 }
 
 fn rolling(call: &Call) -> Result<Arc<Film>> {
@@ -367,11 +567,15 @@ pub struct Camera {
 
 pub async fn camera(call: &Call, a: Camera) -> Result<Reply> {
     let film = rolling(call)?;
+    if a.phone.is_none() && a.target.is_none() && a.area.is_none() {
+        film.note(0, "camera", json!({"zone": null}));
+        return Ok("The video goes back to showing everything.".to_string().into());
+    }
     let phone = call.phone(&a.phone).await?;
     let Some((_, i)) = phone.agent.reel.film() else { return Err(format!("{} is not being recorded.", phone.record().name)) };
     let (zone, said) = match (&a.target, &a.area) {
         (Some(_), Some(_)) => return Err("Use only one of target and area.".into()),
-        (None, None) => (Value::Null, "The video goes back to showing the whole phone.".to_string()),
+        (None, None) => (Value::Null, format!("The video moves to \"{}\" and dims the others, until you call camera again.", phone.record().name)),
         (Some(target), None) => {
             let (zone, what) = phone.zone(target).await?;
             (json!(zone), format!("The video zooms in on {what}, until you call camera again."))
@@ -384,7 +588,7 @@ pub async fn camera(call: &Call, a: Camera) -> Result<Reply> {
             (json!(zone), format!("The video zooms in on {area}, until you call camera again."))
         }
     };
-    film.note(i, "camera", json!({"zone": zone}));
+    film.note(i, "camera", json!({"zone": zone, "spot": zone.is_null()}));
     Ok(said.into())
 }
 
@@ -397,6 +601,8 @@ pub struct Stop {
     format: Option<String>,
     zoom: Option<String>,
     background: Option<String>,
+    quality: Option<String>,
+    chapters: Option<Vec<String>>,
     #[serde(default)]
     gif: bool,
     #[serde(default)]
@@ -412,6 +618,7 @@ pub async fn stop(call: &Call, a: Stop) -> Result<Reply> {
     };
     let format = one("format", &a.format, &["tall", "wide"])?;
     let zoom = one("zoom", &a.zoom, &["auto", "none"])?;
+    let quality = one("quality", &a.quality, &["standard", "high", "small"])?;
     let background = a.background.clone().unwrap_or("tone".into());
     let hex = background.strip_prefix('#').is_some_and(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()));
     if !hex && !matches!(background.as_str(), "tone" | "light" | "dark") {
@@ -420,29 +627,81 @@ pub async fn stop(call: &Call, a: Stop) -> Result<Reply> {
     let state = call.app.state::<App>();
     let film = state.control.film().ok_or("There is no recording yet. Start with record_start.")?;
     if a.discard {
-        cut(&call.app).await;
+        cut(&call.app, Cut::Drop).await;
         *state.control.film.lock().unwrap() = None;
         return Ok("The recording was discarded.".to_string().into());
     }
-    let editor = film.phones.iter().find_map(|id| state.phone(id)).map_or_else(|| Err("Every recorded phone was closed. Open one again and call record_stop.".to_string()), Ok)?;
+    let editor = editor(&state, &film)?;
+    let mut known = film.titles();
+    known.extend(film.log.lock().unwrap().live.as_ref().map(|c| c.name.clone()));
+    if let Some(odd) = a.chapters.iter().flatten().find(|c| !known.contains(c)) {
+        return Err(format!("There is no chapter called \"{odd}\". Chapters: {}.", known.join(", ")));
+    }
+    if known.is_empty() {
+        return Err("Every chapter was thrown away. Film one with chapter.".into());
+    }
     // La ruta se comprueba antes de cortar: así un error no deja a medias la grabación.
     let file = match &a.save {
         Some(path) => call.output(path, &name(&editor).await?, a.overwrite)?,
         None => destination(&editor).await?,
     };
-    cut(&call.app).await;
-    let options = json!({"format": format, "zoom": zoom, "background": background, "gif": a.gif, "realTime": a.real_time});
+    cut(&call.app, Cut::Keep).await;
+    let options = json!({"format": format, "zoom": zoom, "background": background, "gif": a.gif, "realTime": a.real_time, "quality": quality, "chapters": a.chapters});
     let made = produce(&film, &editor, file, options, |done| call.progress((done * 100.0).round(), 100.0, "Rendering the video")).await;
     let made = made.map_err(|e| format!("The video could not be made: {e}. The recording is kept: call record_stop to try again."))?;
     let mut said: Vec<_> = made.files.iter().map(|(file, size)| {
         let shape = if file.extension().is_some_and(|e| e == "mp4") { format!("{:.1} s, {}×{}, ", made.info["seconds"].as_f64().unwrap_or_default(), made.info["width"], made.info["height"]) } else { String::new() };
-        format!("Saved to {} ({shape}{:.1} MB)", file.display(), *size as f64 / 1e6)
+        format!("Saved to {} ({shape}{:.1} MB)", call.say(file), *size as f64 / 1e6)
     }).collect();
-    said.push("The image shows moments of the video, with their time. Look at it to make sure the video tells what it should. Calling record_stop again makes another version of the same recording, with other options.".into());
-    let mut reply = Reply::from(said.join("\n"));
-    if let Some(sheet) = made.info["sheet"].as_str() {
-        reply.images.push(("image/jpeg", sheet.into()));
+    let parts: Vec<_> = made.info["chapters"].as_array().into_iter().flatten().map(|c| format!("\"{}\" at {:.1} s", c["name"].as_str().unwrap_or_default(), c["at"].as_f64().unwrap_or_default())).collect();
+    if parts.len() > 1 {
+        said.push(format!("Chapters: {}. If one is wrong, film only that one again: chapter with its name, act, record_stop.", parts.join(", ")));
     }
+    said.push("The images show the video at every caption, notice and step, with their time. Look at them to make sure it tells what it should; video_frame shows any other second at full size. Calling record_stop again makes another version of the same recording, with other options.".into());
+    let mut reply = Reply::from(said.join("\n"));
+    reply.images = made.info["sheets"].as_array().into_iter().flatten().filter_map(|s| Some(("image/jpeg", s.as_str()?.to_string()))).collect();
+    Ok(reply)
+}
+
+/// Un teléfono abierto de los que salen en la grabación: su interfaz es quien monta.
+fn editor(state: &App, film: &Film) -> Result<Arc<Phone>> {
+    film.everyone().iter().find_map(|id| state.phone(id)).ok_or("Every recorded phone was closed. Open one again and try once more.".into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Frame {
+    second: f64,
+    save: Option<String>,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+/// Un instante del último video montado, a tamaño completo.
+pub async fn frame(call: &Call, a: Frame) -> Result<Reply> {
+    let state = call.app.state::<App>();
+    let film = state.control.film().ok_or("There is no recording yet. Start with record_start.")?;
+    let mut options = film.options.lock().unwrap().clone();
+    if film.rolling() || options.is_null() {
+        return Err("Finish the video first with record_stop.".into());
+    }
+    let editor = editor(&state, &film)?;
+    let file = match &a.save {
+        Some(path) => Some(call.output(path, &name(&editor).await?.replace(".mp4", ".png"), a.overwrite)?),
+        None => None,
+    };
+    options["still"] = a.second.into();
+    options["png"] = file.is_some().into();
+    let _busy = editor.busy("Mira el video");
+    let made = editor.ui_for(120, &format!("mwat.produce({options})")).await?;
+    let mut said = format!("Second {:.1} of {:.1}.", made["at"].as_f64().unwrap_or_default(), made["seconds"].as_f64().unwrap_or_default());
+    if let Some(file) = file {
+        let data = base64::engine::general_purpose::STANDARD.decode(made["png"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+        std::fs::write(&file, data).map_err(|e| format!("The image can't be saved in {}: {e}", call.say(&file)))?;
+        said += &format!(" Saved to {}", call.say(&file));
+    }
+    let mut reply = Reply::from(said);
+    reply.images.push(("image/jpeg", made["picture"].as_str().unwrap_or_default().into()));
     Ok(reply)
 }
 
@@ -520,5 +779,6 @@ pub async fn produce(film: &Arc<Film>, editor: &Arc<Phone>, file: PathBuf, optio
         files.push((to, size));
     }
     *film.saved.lock().unwrap() = Some(files[0].0.clone());
+    *film.options.lock().unwrap() = options;
     Ok(Made { files, info })
 }

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Difícil</title>
+<!-- Lo que complica a una IA en una app real: pantalla de carga, ventanas con botones repetidos, avisos sin
+     identificar, un botón que no hace nada, y desplazamiento dentro de una caja. ?carga=ms dura la carga. -->
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 15px system-ui; color: #223; background: #f3f4f8; }
+  .app { display: flex; flex-direction: column; height: 100dvh; }
+  header, nav { flex: none; padding: 14px 16px; background: #1d3a6b; color: #fff; }
+  .cuerpo { flex: 1; overflow-y: auto; padding: 16px; }
+  .ficha, .fila { background: #fff; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .fila { display: flex; justify-content: space-between; align-items: center; }
+  button { min-height: 42px; padding: 0 16px; font: inherit; border: 0; border-radius: 9px; background: #1d5bd8; color: #fff; }
+  .gris { background: #dde1ea; color: #223; }
+  #carga-app { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #fff; }
+  .fondo { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: #0008; }
+  .caja { width: 330px; padding: 18px; background: #fff; border-radius: 16px; }
+  .cinta { padding: 12px; background: #ffe9a8; height: 88px; }
+  .burbuja { position: fixed; top: 12px; left: 16px; right: 16px; z-index: 30; padding: 12px; border-radius: 10px; background: #146c43; color: #fff; font-size: 13px; }
+  .depuracion { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: #222; color: #fc6; font: 11px monospace; padding: 4px; }
+  .error { color: #b3261e; font-size: 12px; margin: 4px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>Candados</header>
+  <div class="cuerpo" id="cuerpo">
+    <div id="hueco"></div>
+    <div class="ficha"><b>Orden 42</b><p>Sin técnico</p>
+      <button id="asignar">Asignar</button> <button class="gris" id="nada">Sin efecto</button> <button class="gris" id="gusta" onclick="this.classList.toggle('on')">Me gusta</button></div>
+    <div class="fila"><span>Ana</span><i>activa</i></div>
+    <div class="fila"><span>Luis</span><button onclick="log('elimina Luis')">Eliminar</button></div>
+    <div class="ficha"><input id="codigo" aria-label="Código"><p class="error" id="falta" hidden>El código no existe</p><button id="guardar">Guardar</button> <button class="gris" onclick="fetch('/api/ok').then(() => log('lento'))">Consultar</button></div>
+    <div id="lista"></div>
+  </div>
+  <nav>Inicio · Órdenes · Perfil</nav>
+</div>
+<div class="fondo" id="modal" hidden><div class="caja"><div><b>Asignar candado</b></div><p>¿A quién?</p><div><button class="gris" onclick="modal.hidden = true">Cancelar</button> <button id="confirma">Asignar</button></div></div></div>
+<div id="carga-app" class="loader-pantalla">Cargando…</div>
+<div class="depuracion">DEBUG 12 consultas · 34 ms</div>
+<script>
+  window.done = [];
+  window.log = (text) => { done.push(text); };
+  const $ = (id) => document.getElementById(id), wait = Number(new URLSearchParams(location.search).get("carga") ?? 1500);
+  if (wait) setTimeout(() => $("carga-app").remove(), wait); else $("carga-app").remove();
+  // Un aviso que aparece y empuja 88 píxeles todo lo demás.
+  window.empuja = () => { $("hueco").innerHTML = '<div class="cinta">Nueva versión disponible</div>'; };
+  $("asignar").onclick = () => { log("ficha"); $("modal").hidden = false; };
+  $("confirma").onclick = () => {
+    log("modal");
+    $("modal").hidden = true;
+    // Como muchos avisos: solo flota, sin decir que lo es.
+    fetch("/api/ok?ms=300").then(() => { const b = document.createElement("div"); b.className = "burbuja"; b.textContent = "Candado asignado a Ana"; document.body.append(b); setTimeout(() => b.remove(), 4000); });
+  };
+  $("guardar").onclick = () => { $("falta").hidden = !!$("codigo").value; };
+  $("lista").innerHTML = Array.from({ length: 40 }, (_, i) => `<div class="fila"><span>Movimiento ${i + 1}</span></div>`).join("");
+</script>
+</body>
+</html>

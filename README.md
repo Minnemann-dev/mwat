@@ -46,9 +46,15 @@ claude plugin marketplace add Minnemann-dev/mwat
 claude plugin install mwat@mwat
 ```
 
+**Claude Code inside WSL.** It keeps its own configuration, so it gets its own button: while Linux is running it shows up as *Claude Code en Ubuntu*, or whatever yours is called. Linux paths work when saving.
+
 **Claude Desktop.** Same place, *Crear extensión*. It makes a file called `MWAT.mcpb`: drag it onto the Claude window and press Install.
 
 **Anything else that speaks MCP.** *Copiar configuración*, and paste it wherever your tool wants it. The command is `mwat.exe mcp`. Only Claude Code has really been tested; the Claude Desktop extension passes its validator, which is what every extension says before breaking.
+
+**Taps can be trusted.** Before tapping, it waits for the loading screen to go away and for the button to stop moving, checks what ended up under the finger, and says so if nothing happened. Which is more than most people do.
+
+**Videos can be fixed.** Long demos are filmed in chapters: if one goes wrong you film only that one again, and they are exported as a single video. The camera moves in on new messages and errors for as long as it takes to read them, can single out one phone among several, and debug bars can be hidden.
 
 While the AI works, the capsule above the phone says what it is doing, and *Detener* stops it. The AI gets the same phone as you, with your sessions in it. If that worries you, good: give it a clone that starts from scratch.
 

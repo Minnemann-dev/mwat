@@ -61,6 +61,36 @@
   /** Si tocar `hit` equivale a tocar `e`: es parte suya, lo contiene o es su etiqueta. */
   const reaches = (e, hit) => within(e, hit) || [...(e.labels ?? [])].some((l) => within(l, hit)) || (hit && within(hit, e) && !boxes(e).length);
 
+  /** El control al que pertenece algo: un icono dentro de un botón es el botón. */
+  const control = (e) => e.closest("a[href], button, label, input, select, textarea, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=switch], [role=checkbox], [role=option], [onclick]") ?? e;
+  const editable = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
+
+  /** Si algo, por su nombre o por lo que declara, es una pantalla o un indicador de carga. */
+  const loads = (e) => e.getAttribute("aria-busy") === "true" || e.getAttribute("role") === "progressbar" || /(^|[\s_-])(pre-?)?(load(er|ing)|spinner|splash|cargando|skeleton)/i.test(`${e.id} ${e.getAttribute("class") ?? ""}`);
+  /** Capa que tapa casi toda la pantalla en un punto, si la hay. */
+  const layer = (x, y) => {
+    for (let n = under(window, x, y); n && n !== document.body && n !== document.documentElement; n = parent(n)) {
+      const r = n.getBoundingClientRect();
+      const seen = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+      if (seen > innerWidth * innerHeight * .8 && /fixed|absolute/.test(getComputedStyle(n).position)) return n;
+    }
+    return null;
+  };
+  /** Pantalla de carga que tapa la página. Una capa con algo que tocar no lo es, se llame como se llame. */
+  const veil = () => {
+    for (let n = layer(innerWidth / 2, innerHeight / 2); n && n !== document.body; n = parent(n)) {
+      if (n.querySelector("a[href], button, input:not([type=hidden]), select, textarea")) return null;
+      if (loads(n) || [...n.children].some(loads)) return n;
+    }
+    return null;
+  };
+  /** Todas las ventanas de la página que se pueden leer: la principal y sus marcos. */
+  const windows = (win) => {
+    const all = [win];
+    for (let i = 0; i < win.length; i++) try { if (win[i].document) all.push(...windows(win[i])); } catch {}
+    return all;
+  };
+
   const scroller = (node) => {
     for (let n = node && parent(node); n; n = parent(n)) {
       const s = getComputedStyle(n);
@@ -98,13 +128,125 @@
   return {
     describe() { return describe(this); },
 
-    /** Dónde tocar un elemento, tras traerlo a la vista. */
+    /** Vigila el próximo toque. Si el dedo no da en este elemento, la página no llega a enterarse; sin
+     *  elemento, solo cuenta dónde dio. `felt` dice qué pasó. */
+    guard() {
+      const e = this?.nodeType ? element(this) : null, seen = { hit: "", missed: false, stray: "" };
+      const all = windows(e ? topWindow(e.ownerDocument.defaultView) : window);
+      const types = ["pointerdown", "touchstart", "mousedown", "pointerup", "touchend", "pointercancel", "touchcancel", "mouseup", "click"];
+      const look = (event) => {
+        const hit = element(event.composedPath()[0]);
+        if (!hit) return;
+        if (!seen.hit) {
+          seen.hit = describe(control(hit));
+          seen.missed = !!e && !reaches(e, hit);
+        } else if (event.type === "click" && !seen.click) {
+          seen.click = true;
+          // El primer clic. Una etiqueta provoca después otro en su campo.
+          if (e && !reaches(e, hit) && !within(hit, e)) seen.stray = describe(control(hit));
+        }
+        if (seen.missed) { event.stopImmediatePropagation(); if (event.cancelable) event.preventDefault(); }
+      };
+      const stop = () => { for (const w of all) for (const type of types) try { w.removeEventListener(type, look, true); } catch {} };
+      for (const w of all) for (const type of types) w.addEventListener(type, look, { capture: true, passive: false });
+      setTimeout(stop, 15000);
+      return { seen, stop };
+    },
+    /** Qué recibió el toque que vigila `this`. */
+    felt(done) { if (done) this.stop(); return this.seen; },
+
+    /** Anota si la página cambia a partir del próximo toque. */
+    watch() {
+      const seen = { changed: false, own: false, blind: false };
+      let touched = null;
+      const change = (list) => { for (const { target } of list) { if (touched && within(touched, target)) seen.own = true; else seen.changed = true; } };
+      const eyes = [], see = (w, root) => { const eye = new w.MutationObserver(change); eye.observe(root, { subtree: true, childList: true, attributes: true, characterData: true }); eyes.push(eye); };
+      const mark = () => { seen.changed = true; };
+      const begin = (event) => {
+        if (touched) return;
+        const path = event.composedPath();
+        touched = control(element(path[0]));
+        // Lo que haya cambiado antes no se debe al toque.
+        Object.assign(seen, { changed: false, own: false, blind: /^(canvas|video|iframe|embed|object)$/.test(touched.localName) });
+        for (const root of path) if (root.host) see(window, root);
+      };
+      const all = windows(window), marks = ["input", "change", "scroll", "toggle", "submit", "play", "pause", "fullscreenchange"];
+      const focus = (event) => { if (event.composedPath()[0].matches?.(editable)) mark(); };
+      for (const w of all) {
+        see(w, w.document);
+        w.addEventListener("pointerdown", begin, { capture: true, passive: true });
+        w.addEventListener("focusin", focus, true);
+        for (const type of marks) w.addEventListener(type, mark, { capture: true, passive: true });
+      }
+      const stop = () => { for (const eye of eyes) eye.disconnect(); for (const w of all) try { w.removeEventListener("pointerdown", begin, true); w.removeEventListener("focusin", focus, true); for (const type of marks) w.removeEventListener(type, mark, true); } catch {} };
+      setTimeout(stop, 60000);
+      return { seen, stop };
+    },
+
+    /** Avisos a la vista: mensajes, errores de un campo, notificaciones. `old` son los textos que ya estaban;
+     *  `sure` deja solo los que declaran serlo, para una página recién abierta, donde todo es nuevo. */
+    notices(old = [], sure = false) {
+      const v = visualViewport, screen = v.width * v.height, found = new Map();
+      const named = "[role=alert], [role=status], [aria-live]:not([aria-live=off]), " + ["toast", "snackbar", "notification", "alert", "flash", "error", "invalid", "danger", "destructive", "text-red"].map((n) => `[class*="${n}" i]`).join(", ");
+      const all = new Set(document.querySelectorAll(sure ? "[role=alert], [role=status], [class*=toast i], [class*=snackbar i], [class*=flash i], [class*=alert i], [class*=error i]" : named));
+      // Muchos avisos no dicen que lo son: solo flotan sobre la página.
+      const every = document.querySelectorAll("body *");
+      if (!sure && every.length < 6000) for (const e of every) if (e.childElementCount < 12 && getComputedStyle(e).position === "fixed") all.add(e);
+      for (const e of all) {
+        // Un reloj cambia solo: no es una novedad.
+        const text = squeeze(e.innerText, 200).replace(/\d+:\d\d(:\d\d)?/g, "").trim();
+        if (text.length < 2 || text.length > 180 || control(e) !== e || e.matches("button, a, input, label") || e.querySelector("input, select, textarea") || e.querySelectorAll("button, a[href]").length > 2) continue;
+        if (e.checkVisibility && !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+        const list = visible(e).filter((r) => r.part > .5);
+        if (!list.length) continue;
+        const left = Math.min(...list.map((r) => r.left)), top = Math.min(...list.map((r) => r.top));
+        const w = Math.max(...list.map((r) => r.left + r.w)) - left, h = Math.max(...list.map((r) => r.top + r.h)) - top;
+        if (w * h < screen * .45) found.set(e, { text, zone: [(left - v.offsetLeft) * v.scale, (top - v.offsetTop) * v.scale, w * v.scale, h * v.scale] });
+      }
+      const fresh = [...found].filter(([, n]) => !old.includes(n.text));
+      const mixes = (e) => [...found].some(([o, n]) => o !== e && e.contains(o) && old.includes(n.text));
+      // De los que se contienen, el de fuera, salvo que junte lo nuevo con lo que ya estaba.
+      return fresh.filter(([e]) => !mixes(e) && !fresh.some(([o]) => o !== e && o.contains(e) && !mixes(o))).map(([, n]) => n).slice(0, 6);
+    },
+
+    /** Cómo está un elemento donde se ve ahora, sin moverlo: "free", "covered" o "away". */
+    stance() {
+      const e = element(this), node = boxes(this).length ? this : [...(e.labels ?? [])].find((l) => boxes(l).length) ?? this;
+      const shown = visible(node);
+      if (!shown.length) return "away";
+      return shown.some((r) => [[.5, .5], [.2, .5], [.8, .5]].some(([i, j]) => reaches(e, under(e.ownerDocument.defaultView, r.left + r.w * i, r.top + r.h * j)))) ? "free" : "covered";
+    },
+    /** Lo que cumple un selector dentro de esto, o cerca si esto es solo un texto. */
+    seek(css) {
+      for (let n = element(this); n && n !== document.body; n = parent(n)) {
+        const found = n.querySelector(css);
+        if (found || n.matches("li, tr, article, section, form, dialog, fieldset, [role=dialog], [role=listitem], [role=row]")) return found;
+      }
+      return null;
+    },
+    /** Cuánto hay que subir desde `scope` para abarcar este elemento sin salir de la misma fila, ficha o ventana.
+     *  `null` si pertenece a otra. */
+    climb(scope) {
+      const e = element(this), shape = (n) => [...n.children].map((c) => c.localName).join();
+      // Una fila tiene hermanas: de la misma clase o, si no tienen, con lo mismo dentro.
+      const twin = (n) => [...(n.parentElement?.children ?? [])].some((o) => o !== n && o.localName === n.localName && o.childElementCount && o.className === n.className && (n.className || shape(o) === shape(n)));
+      const closed = (n) => n.matches("li, tr, article, section, form, dialog, fieldset, aside, main, [role=dialog], [role=alertdialog], [role=listitem], [role=row], [role=article], [role=region], [role=tabpanel]") || getComputedStyle(n).position === "fixed" || (n.childElementCount > 0 && twin(n));
+      if (e === element(scope)) return null;
+      for (let n = element(scope), up = 0; n && n !== document.body; n = parent(n), up++) {
+        if (within(n, e)) return up;
+        if (closed(n)) return null;
+      }
+      return null;
+    },
+
+    /** Dónde tocar un elemento, tras traerlo a la vista. `wait` es cuánto vale la pena esperar a que se arregle un
+     *  problema, en milisegundos. */
     async aim(smooth) {
       const e = element(this);
-      if (!this.isConnected) return { problem: "is no longer in the page. Read the page again" };
+      if (!this.isConnected) return { problem: "is no longer in the page. Read the page again", wait: 1000 };
       // Muchas casillas son invisibles y lo que se ve y se toca es su etiqueta.
       const node = boxes(this).length ? this : [...(e.labels ?? [])].find((l) => boxes(l).length) ?? this;
-      if (e.checkVisibility && !e.checkVisibility({ visibilityProperty: true }) && !boxes(node).length) return { problem: "is hidden" };
+      if (e.checkVisibility && !e.checkVisibility({ visibilityProperty: true }) && !boxes(node).length) return { problem: "is hidden", wait: 2500 };
       const shown = () => visible(node).sort((a, b) => b.w * b.h - a.w * a.h);
       const spot = () => {
         const v = topWindow(e.ownerDocument.defaultView).visualViewport;
@@ -119,22 +261,25 @@
         }
         return { cover };
       };
-      await still(() => place(node));
+      // Lo que carga después empuja lo que ya estaba: hace falta un rato quieto, y no un instante.
+      await still(() => place(node), { most: 2500, calm: 90 });
       let at = spot();
       if (at.x === undefined || shown()[0].part < .6) {
         element(node).scrollIntoView({ block: "center", inline: "center", behavior: smooth ? "smooth" : "instant" });
-        await still(() => place(node), smooth ? SMOOTH : {});
+        await still(() => place(node), smooth ? SMOOTH : { calm: 90 });
         at = spot();
       }
-      if (at.x !== undefined) return { ...at, what: describe(this) };
-      if (!shown().length) return { problem: boxes(node).length ? "can't be scrolled into view" : "has no visible area" };
-      return { problem: at.cover ? `is covered by ${describe(at.cover)}` : "doesn't receive touches" };
+      if (at.x !== undefined) return { ...at, what: describe(this), off: !!(e.closest(":disabled") ?? control(e).closest(":disabled")) };
+      if (!shown().length) return boxes(node).length ? { problem: "can't be scrolled into view", wait: 0 } : { problem: "has no visible area", wait: 2500 };
+      if (!at.cover) return { problem: "doesn't receive touches", wait: 2500 };
+      let slow = false;
+      for (let n = element(at.cover); n && n !== document.body; n = parent(n)) slow ||= loads(n);
+      return { problem: `is covered by ${describe(at.cover)}`, wait: slow ? 15000 : 4000 };
     },
 
     /** Prepara un campo para escribir en él, o lo rellena si no se escribe letra a letra. */
     fill(text, append) {
       let e = element(this);
-      const editable = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
       e = e.closest("label")?.control ?? (e.matches(editable) ? e : e.closest("[contenteditable]:not([contenteditable=false])") ?? e.querySelector(editable) ?? e);
       if (e.disabled || e.getAttribute("aria-disabled") === "true") return { problem: `${describe(e)} is disabled` };
       if (e.readOnly && !/^(date|time|month|week|datetime-local|color|range)$/.test(e.type)) return { problem: `${describe(e)} is read-only` };
@@ -191,6 +336,10 @@
       return { ...position(scroller(e) ?? mainScroller()), what: describe(this) };
     },
     position: () => position(),
+    /** Lo que se desplaza en lugar del documento, si es la mayor parte de la pantalla. */
+    inner() { const s = mainScroller(); return s !== (document.scrollingElement ?? document.documentElement) && s.clientWidth * s.clientHeight > innerWidth * innerHeight * .4 ? s : null; },
+    /** Cuánto de esto queda por ver, y qué es. */
+    hidden() { return { left: this.scrollHeight - this.clientHeight, what: describe(this) }; },
     /** Lo que se desplaza al arrastrar en un punto de la pantalla. */
     mover(x, y) { const v = visualViewport, hit = under(window, v.offsetLeft + x / v.scale, v.offsetTop + y / v.scale); return (hit && scroller(hit)) ?? mainScroller(); },
     /** Posición de algo que se desplaza, cuando deja de moverse. */
@@ -233,7 +382,7 @@
     screen: () => {
       const { width, height, scale, pageLeft, pageTop } = visualViewport;
       const root = document.scrollingElement ?? document.documentElement;
-      return { w: Math.round(width * scale), h: Math.round(height * scale), scale, x: pageLeft, y: pageTop, ratio: devicePixelRatio, title: document.title, url: location.href, wide: root.scrollWidth, tall: root.scrollHeight };
+      return { w: Math.round(width * scale), h: Math.round(height * scale), scale, x: pageLeft, y: pageTop, ratio: devicePixelRatio, page: document.documentElement.getBoundingClientRect().width, title: document.title, url: location.href, wide: root.scrollWidth, tall: root.scrollHeight, veil: veil() ? describe(veil()) : null };
     },
 
     /** Zona de un elemento en el documento, para fotografiarla de cerca. */
@@ -287,8 +436,8 @@
       const hit = android && under(window, clientX, clientY);
       return !!hit && !hit.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, clientX, clientY, screenX: x, screenY: y, pointerType: "touch", isPrimary: true, view: window }));
     },
-    /** Si queda alguna animación con final por terminar. */
-    moving: () => document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime < 4000),
+    /** Lo que aún no está listo: una animación con final por terminar, o una pantalla de carga encima. */
+    unready: () => ({ veil: veil() ? describe(veil()) : null, moving: document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime < 4000) }),
 
     /** Cualquier valor, como texto legible. */
     show(max) {

@@ -290,19 +290,23 @@ fn notes(node: &Value, role: &str) -> Vec<String> {
     out
 }
 
-/// Sitio y cursor de cada elemento, según `DOMSnapshot.captureSnapshot` con el estilo `cursor`.
-pub fn places(snapshot: &Value) -> HashMap<u64, Place> {
+/// Sitio y cursor de cada elemento, según `DOMSnapshot.captureSnapshot` con el estilo `cursor`. `width` es
+/// lo que mide la página para sí misma: al grabar con más densidad, el navegador da todo agrandado.
+pub fn places(snapshot: &Value, width: f64) -> HashMap<u64, Place> {
     let doc = &snapshot["documents"][0];
     let (nodes, layout) = (&doc["nodes"], &doc["layout"]);
     let hand = snapshot["strings"].as_array().and_then(|s| s.iter().position(|s| s == "pointer"));
     let index = |v: &Value| v.as_u64().map(|n| n as usize);
+    let html = snapshot["strings"].as_array().and_then(|s| s.iter().position(|s| s == "HTML"));
+    let root = layout["nodeIndex"].as_array().into_iter().flatten().position(|n| html.is_some() && index(n).is_some_and(|n| index(&nodes["nodeName"][n]) == html));
+    let k = root.and_then(|i| layout["bounds"][i][2].as_f64()).map(|w| w / width).filter(|k| k.is_finite() && *k > 0.0).unwrap_or(1.0);
     let mut boxes: HashMap<usize, Place> = HashMap::new();
     for (i, node) in layout["nodeIndex"].as_array().into_iter().flatten().enumerate() {
         let (Some(node), b) = (index(node), &layout["bounds"][i]) else { continue };
-        let n = |k: usize| b[k].as_f64().unwrap_or(0.0);
+        let n = |at: usize| b[at].as_f64().unwrap_or(0.0);
         let (sx, sy) = (doc["scrollOffsetX"].as_f64().unwrap_or(0.0), doc["scrollOffsetY"].as_f64().unwrap_or(0.0));
         let pointer = hand.is_some() && index(&layout["styles"][i][0]) == hand;
-        boxes.entry(node).or_insert(Place { x: n(0) - sx, y: n(1) - sy, w: n(2), h: n(3), pointer });
+        boxes.entry(node).or_insert(Place { x: (n(0) - sx) / k, y: (n(1) - sy) / k, w: n(2) / k, h: n(3) / k, pointer });
     }
     // El cursor se hereda: solo cuenta el elemento más externo que lo pone.
     let hands: HashSet<usize> = boxes.iter().filter(|b| b.1.pointer).map(|b| *b.0).collect();
@@ -315,11 +319,20 @@ pub fn places(snapshot: &Value) -> HashMap<u64, Place> {
         .collect()
 }
 
-/// Lo que coincide con un texto, de lo más a lo menos exacto. Devuelve solo el mejor grupo.
-pub fn matching<'a>(branches: &'a [Branch], wanted: &str) -> Vec<&'a Item> {
+/// Algo que coincide con un texto.
+#[derive(Clone, Copy, Debug)]
+pub struct Hit<'a> {
+    pub item: &'a Item,
+    /// Cuanto menor, mejor coincide.
+    pub rank: u8,
+    /// Está en una ventana de la página.
+    pub dialog: bool,
+}
+
+/// Lo que coincide con un texto.
+pub fn matching<'a>(branches: &'a [Branch], wanted: &str) -> Vec<Hit<'a>> {
     let (exact, loose) = (squeeze(wanted), fold(wanted));
-    let mut best: Vec<&Item> = vec![];
-    let mut score = u8::MAX;
+    let mut all = vec![];
     for b in branches {
         b.each(&mut vec![], &mut |item, path| {
             if item.name.is_empty() || GROUPS.contains(&item.role.as_str()) {
@@ -335,19 +348,43 @@ pub fn matching<'a>(branches: &'a [Branch], wanted: &str) -> Vec<&'a Item> {
             };
             // Un texto suelto cuenta menos que un control, salvo que coincida mejor.
             let rank = how * 2 + u8::from(!item.usable());
+            let dialog = path.iter().any(|p| matches!(p.role.as_str(), "dialog" | "alertdialog"));
             // El texto de un control ya está representado por el propio control.
             if path.iter().any(|p| p.usable() && fold(&p.name).contains(&loose)) && !item.usable() {
                 return;
             }
-            if rank < score {
-                (score, best) = (rank, vec![]);
-            }
-            if rank == score {
-                best.push(item);
-            }
+            all.push(Hit { item, rank, dialog });
         });
     }
-    best
+    all
+}
+
+/// Lo que mejor coincide.
+pub fn best<'a>(all: &[Hit<'a>]) -> Vec<Hit<'a>> {
+    let top = all.iter().map(|h| h.rank).min();
+    all.iter().filter(|h| Some(h.rank) == top).copied().collect()
+}
+
+/// Lo que puede delimitar una búsqueda: un grupo por su papel («dialog») o cualquier cosa por su nombre.
+pub fn scopes(branches: &[Branch], wanted: &str) -> Vec<u64> {
+    let loose = fold(wanted);
+    let mut all: Vec<(u8, u64)> = vec![];
+    for b in branches {
+        b.each(&mut vec![], &mut |item, _| {
+            let name = fold(&item.name);
+            let how = match () {
+                _ if item.role == loose || loose == "dialog" && item.role == "alertdialog" => 0,
+                _ if name.is_empty() => return,
+                _ if name == loose => 1,
+                _ if name.starts_with(&loose) => 2,
+                _ if name.contains(&loose) => 3,
+                _ => return,
+            };
+            all.push((how, item.id));
+        });
+    }
+    let top = all.iter().map(|a| a.0).min();
+    all.into_iter().filter(|a| Some(a.0) == top).map(|a| a.1).collect()
 }
 
 #[cfg(test)]
@@ -408,12 +445,14 @@ mod tests {
     #[test]
     fn busca_como_una_persona() {
         let page = read(&page());
-        let ids = |t: &str| matching(&page, t).iter().map(|i| i.id).collect::<Vec<_>>();
+        let ids = |t: &str| best(&matching(&page, t)).iter().map(|h| h.item.id).collect::<Vec<_>>();
         assert_eq!(ids("Entrar"), [10], "el botón, no el título");
         assert_eq!(ids("correo"), [8], "sin distinguir mayúsculas");
         assert_eq!(ids("ver terminos"), [12], "ni tildes");
         assert_eq!(ids("record"), [9], "basta el principio");
         assert_eq!(ids("Hola Ana"), [6]);
         assert!(ids("Salir").is_empty());
+        assert_eq!(scopes(&page, "Entrar"), [3, 10], "el título también delimita");
+        assert_eq!(scopes(&page, "heading"), [3]);
     }
 }

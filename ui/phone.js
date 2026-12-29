@@ -184,7 +184,12 @@ async function pass({ ms, slide, sweep }) {
     show.push({ x: win.cx - size / 2, y: win.cy - size / 2, w: size, h: size, r: size / 2 }, ...sweep);
   }
   const { sharp = null, ...areas } = siteAreas(d, g, p.phone);
-  if (sharp !== density) { await invoke("density", { scale: density = sharp }); resharpened = true; }
+  if (sharp !== density) {
+    // Una página detenida por un aviso no contesta.
+    spot = await Promise.race([invoke("scrolled").catch(() => null), sleep(400)]) ?? null;
+    await invoke("density", { scale: density = sharp });
+    resharpened = true;
+  }
   await invoke("arrange", {
     layout: {
       size: [px(win.W), px(win.H)], center: [px(win.cx), px(win.cy)], bounds: area(bounds(show.slice(0, list.length + 1))),
@@ -198,6 +203,7 @@ async function pass({ ms, slide, sweep }) {
 
 let applied = "";
 let resharpened = false;
+let spot = null; // hasta dónde estaba desplazada la página antes de cambiar la densidad
 let density = null; // píxeles por cada píxel CSS al grabar; sin grabar, los del monitor
 async function applyView(d, g, zoom) {
   const view = {
@@ -212,6 +218,7 @@ async function applyView(d, g, zoom) {
   resharpened = false;
   await invoke("apply_view", { view });
   applied = key;
+  if (spot) { const to = spot; spot = null; await invoke("scrolled", { to }).catch(() => {}); }
 }
 
 let running = null;
@@ -593,7 +600,7 @@ const actions = {
   async connect() {
     if (sheet === "connect") return hide();
     await show("connect", {
-      status: await invoke("connect_status"), code: (on) => invoke("connect_code", { on }), desktop: () => invoke("connect_desktop"),
+      status: await invoke("connect_status"), wsl: (name = null, on = false) => invoke("connect_wsl", { name, on }), code: (on) => invoke("connect_code", { on }), desktop: () => invoke("connect_desktop"),
       copy: (text) => navigator.clipboard.writeText(text), close: hide,
     });
   },

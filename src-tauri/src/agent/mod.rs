@@ -13,7 +13,7 @@ use crate::{
     instance::{self, App, Phone},
     pipe,
     store::MAIN,
-    Result,
+    wsl, Result,
 };
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
@@ -95,6 +95,10 @@ pub struct Side {
     zoom: Mutex<f64>,
     /// Ampliación con dos dedos.
     pinched: Mutex<f64>,
+    /// Pantalla de carga que no se fue cuando se la esperó: no se la vuelve a esperar.
+    veil: Mutex<Option<String>>,
+    /// Medidas que se le hacen creer al sitio.
+    metrics: Mutex<Value>,
     /// Veces que la IA hizo algo. Sirve para saber si dejó de trabajar.
     works: AtomicU32,
     pub reel: film::Reel,
@@ -102,7 +106,7 @@ pub struct Side {
 
 impl Default for Side {
     fn default() -> Self {
-        Self { turn: Default::default(), question: Default::default(), loading: Default::default(), seen: Default::default(), zoom: Mutex::new(1.0), pinched: Mutex::new(1.0), works: Default::default(), reel: Default::default() }
+        Self { turn: Default::default(), question: Default::default(), loading: Default::default(), seen: Default::default(), zoom: Mutex::new(1.0), pinched: Mutex::new(1.0), veil: Default::default(), metrics: Default::default(), works: Default::default(), reel: Default::default() }
     }
 }
 
@@ -130,8 +134,9 @@ impl Side {
         self.seen.lock().unwrap().chooser = field;
     }
 
-    pub fn scaled(&self, zoom: f64) {
+    pub fn measured(&self, zoom: f64, metrics: &Value) {
         *self.zoom.lock().unwrap() = zoom;
+        *self.metrics.lock().unwrap() = metrics.clone();
     }
 
     pub fn note(&self, changes: &[Change]) {
@@ -238,7 +243,7 @@ impl Phone {
                 }
                 match phone.agent.reel.film() {
                     // Nadie va a detenerla: se guarda lo que haya.
-                    Some((film, _)) if film.expired() => drop(film::cut(&phone.app).await),
+                    Some((film, _)) if film.expired() => drop(film::cut(&phone.app, film::Cut::Keep).await),
                     Some(_) => {}
                     None => return phone.watched(false).await,
                 }
@@ -329,6 +334,8 @@ pub struct Call {
     app: AppHandle,
     /// Carpeta desde la que se entienden las rutas relativas. Vacía si quien llama no trabaja en ninguna.
     folder: PathBuf,
+    /// El Linux de este equipo desde el que se llama: nombra los archivos a su manera.
+    distro: Option<String>,
     news: mpsc::UnboundedSender<Value>,
 }
 
@@ -344,8 +351,16 @@ impl Call {
     }
 
     fn path_in(&self, path: &str, folder: PathBuf) -> PathBuf {
+        if let Some(file) = self.distro.as_ref().and_then(|d| wsl::to_windows(path, d)) {
+            return file;
+        }
         let path = path.replace('/', "\\");
         if Path::new(&path).is_absolute() { path.into() } else { folder.join(path) }
+    }
+
+    /// Una ruta, como la entiende quien llama.
+    fn say(&self, file: &Path) -> String {
+        if self.distro.is_some() { wsl::to_linux(file) } else { file.display().to_string() }
     }
 
     /// Archivo donde guardar algo. `name` se usa si solo se dio una carpeta. No pisa lo que exista.
@@ -362,10 +377,10 @@ impl Call {
             Some(e) => return Err(format!("The file must end in .{kind}, not .{e}")),
         }
         if file.exists() && !overwrite {
-            return Err(format!("{} already exists. Choose another name or set overwrite.", file.display()));
+            return Err(format!("{} already exists. Choose another name or set overwrite.", self.say(&file)));
         }
         if let Some(folder) = file.parent() {
-            std::fs::create_dir_all(folder).map_err(|e| format!("The folder {} can't be created: {e}", folder.display()))?;
+            std::fs::create_dir_all(folder).map_err(|e| format!("The folder {} can't be created: {e}", self.say(folder)))?;
         }
         Ok(file)
     }
@@ -411,6 +426,7 @@ struct Request {
     args: Value,
     #[serde(default)]
     folder: PathBuf,
+    distro: Option<String>,
     #[serde(default)]
     client: String,
 }
@@ -469,7 +485,7 @@ async fn run(app: AppHandle, line: String, news: mpsc::UnboundedSender<Value>) -
     let work = async {
         let request: Request = serde_json::from_str(&line).map_err(|e| e.to_string())?;
         *control.client.lock().unwrap() = friendly(&request.client);
-        let call = Call { app: app.clone(), folder: request.folder, news };
+        let call = Call { app: app.clone(), folder: request.folder, distro: request.distro, news };
         dispatch(&call, &request.tool, request.args).await
     };
     let result = tokio::select! {
@@ -540,9 +556,11 @@ tools! {
     "performance" => info::performance(Performance),
     "check" => info::check(Check),
     "record_start" => film::start(Start),
+    "chapter" => film::chapter(Part),
     "caption" => film::caption(Caption),
     "camera" => film::camera(Camera),
     "record_stop" => film::stop(Stop),
+    "video_frame" => film::frame(Frame),
 }
 
 #[derive(Deserialize)]

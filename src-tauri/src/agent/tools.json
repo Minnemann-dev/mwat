@@ -167,7 +167,7 @@
         "phone": { "type": "string", "description": "Phone name. Default: the main one." },
         "target": { "type": "string", "description": "Element to zoom in on, as in tap." },
         "area": { "type": "string", "description": "Region to zoom in on: x,y,width,height." },
-        "full_page": { "type": "boolean", "description": "The whole page, also below the fold." },
+        "full_page": { "type": "boolean", "description": "The whole page, also below the fold, and when the content scrolls inside a box." },
         "frame": { "type": "boolean", "description": "Include the phone around the page, as in a presentation." },
         "save": { "type": "string", "description": "Also write it as a PNG at full resolution: a path, relative to your working folder." },
         "overwrite": { "type": "boolean", "description": "Replace the file if it exists." }
@@ -179,12 +179,13 @@
   {
     "name": "tap",
     "title": "Tap",
-    "description": "Tap something as a finger would, scrolling to it if needed. Reports what happened: new address, API calls, errors and questions from the page.",
+    "description": "Tap something as a finger would, scrolling to it if needed. Waits a few seconds for it to appear, stop moving and be free of loading screens, and makes sure the finger lands on it. Reports what happened: new address, API calls, messages that appeared, errors and questions from the page, or that nothing changed. If several share the name, it picks the one in front, such as the one in an open modal.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "phone": { "type": "string", "description": "Phone name. Default: the main one." },
         "target": { "type": "string", "description": "Visible text or label (\"Sign in\"), a ref from read (e45), css=<selector>, or x,y from a screenshot." },
+        "inside": { "type": "string", "description": "Where to look, when several share that name: dialog, a title or text next to it (\"Order 42\"), a ref or css=<selector>." },
         "double": { "type": "boolean", "description": "Double tap." },
         "hold_ms": { "type": "integer", "description": "Keep the finger down this long, for a long press (600 or more)." },
         "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
@@ -204,6 +205,7 @@
         "phone": { "type": "string", "description": "Phone name. Default: the main one." },
         "text": { "type": "string", "description": "What to type. Empty to clear the field." },
         "into": { "type": "string", "description": "The field, as in tap. Default: the one with the cursor, adding to what it has." },
+        "inside": { "type": "string", "description": "Where to look for into, when several share that name: dialog, a title or text next to it (\"Order 42\"), a ref or css=<selector>." },
         "append": { "type": "boolean", "description": "Add to the field instead of replacing." },
         "submit": { "type": "boolean", "description": "Press Enter at the end." },
         "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
@@ -461,7 +463,25 @@
     "inputSchema": {
       "type": "object",
       "properties": {
-        "phones": { "type": "array", "items": { "type": "string" }, "description": "Phone names, up to 3, to show them side by side. Default: the main one." }
+        "phones": { "type": "array", "items": { "type": "string" }, "description": "Phone names, up to 3, to show them side by side. Default: the main one." },
+        "chapter": { "type": "string", "description": "Name of the first part, if the video will have several. See chapter." },
+        "hide": { "type": "array", "items": { "type": "string" }, "description": "CSS selectors of what must not show, such as debug bars: [\".phpdebugbar\"]. They come back when the recording ends." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "chapter",
+    "title": "Film in parts",
+    "description": "Split a recording into chapters, so that a mistake costs only one; record_stop joins them all. With a new name, ends the current chapter and starts the next. With the name of one already filmed, films it again and replaces it in its place, also after record_stop. pause ends the chapter and stops filming, to prepare the next one out of view. discard throws away the current take and stops filming: put the page back where it began and call chapter with the same name.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Chapter to film from now on. It is not shown in the video." },
+        "phones": { "type": "array", "items": { "type": "string" }, "description": "Who appears in it, up to 3. Default: the same as before." },
+        "pause": { "type": "boolean", "description": "Keep what was filmed and stop filming for now." },
+        "discard": { "type": "boolean", "description": "Throw away the current take." }
       },
       "additionalProperties": false
     },
@@ -485,7 +505,7 @@
   {
     "name": "camera",
     "title": "Zoom the video",
-    "description": "While recording, make the video zoom in on part of the phone, or back out to all of it when called without target and area. The page does not change. The video already moves closer to what you tap, so use this only to point out something: a result, a price, an error.",
+    "description": "While recording, make the video zoom in on part of the phone, or back out when called without arguments. With only phone, it shows that phone large and dims the others until you call it again without arguments. The page does not change. The video already moves closer to what you tap and to messages and errors that appear, and holds long enough to read them, so use this only to point out something else: a total, a log, one phone of several.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -500,19 +520,37 @@
   {
     "name": "record_stop",
     "title": "Finish the video",
-    "description": "Stop recording and make an MP4 video: the phone over a background, with visible touches, smooth zooms, captions and no dead time. Returns the file and a sheet of images to check it. It can take as long as the video itself. Call it again to export the same recording with other options.",
+    "description": "Stop recording and make an MP4 video: the phone over a background, with visible touches, smooth zooms, captions and no dead time, all chapters joined. Returns the file and images of every caption, message and step to check it. It can take as long as the video itself. Call it again to export the same recording with other options.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "save": { "type": "string", "description": "Where to save it, relative to your working folder, ending in .mp4. Default: the MWAT folder in the user's Videos." },
         "overwrite": { "type": "boolean", "description": "Replace the file if it exists." },
         "format": { "type": "string", "enum": ["tall", "wide"], "description": "tall (1080×1920) for phones and social media; wide (1920×1080) for presentations and web pages. Default: tall." },
-        "zoom": { "type": "string", "enum": ["auto", "none"], "description": "auto moves closer to each tap; none only follows the camera tool. Default: auto." },
+        "zoom": { "type": "string", "enum": ["auto", "none"], "description": "auto moves closer to each tap and to new messages; none only follows the camera tool. Default: auto." },
+        "quality": { "type": "string", "enum": ["small", "standard", "high"], "description": "File size: about 0.3, 0.8 or 1.8 MB per second at most. small to send by chat or email, high to edit it later. Default: standard." },
+        "chapters": { "type": "array", "items": { "type": "string" }, "description": "Export only these chapters, in this order. Default: all." },
         "background": { "type": "string", "description": "tone (the phone's accent color), light, dark or #rrggbb. Default: tone." },
         "gif": { "type": "boolean", "description": "Also make a GIF, for READMEs and issues." },
         "real_time": { "type": "boolean", "description": "Keep slow loads at their real duration instead of speeding them up. Pauses between actions are still cut." },
         "discard": { "type": "boolean", "description": "Throw the recording away without making a video." }
       },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "video_frame",
+    "title": "Look at a second of the video",
+    "description": "See one moment of the last video at full size, to check a caption, a detail or a transition. With save it makes a cover image.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "second": { "type": "number", "description": "Moment of the video, such as 12.5." },
+        "save": { "type": "string", "description": "Also write it as a PNG: a path, relative to your working folder." },
+        "overwrite": { "type": "boolean", "description": "Replace the file if it exists." }
+      },
+      "required": ["second"],
       "additionalProperties": false
     },
     "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }

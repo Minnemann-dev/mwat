@@ -266,7 +266,7 @@ pub async fn configure(call: &Call, a: Configure) -> Result<Reply> {
         } else {
             let folder = call.path(folder);
             if !folder.is_dir() {
-                return Err(format!("There is no folder {}", folder.display()));
+                return Err(format!("There is no folder {}", call.say(&folder)));
             }
             phone.watch(folder)?;
         }
