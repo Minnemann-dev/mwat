@@ -1,0 +1,25 @@
+{
+  "identifier": "inspector",
+  "description": "Ventana del inspector de cada teléfono.",
+  "webviews": [
+    "inspector-*"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "allow-open-devtools",
+    "allow-inspector-boot",
+    "allow-inspector-clear",
+    "allow-inspector-options",
+    "allow-response-body",
+    "allow-request-body",
+    "allow-as-curl",
+    "allow-evaluate",
+    "allow-storage"
+  ]
+}

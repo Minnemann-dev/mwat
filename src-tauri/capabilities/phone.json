@@ -1,0 +1,38 @@
+{
+  "identifier": "phone",
+  "description": "Interfaz de cada teléfono. Se usa 'webviews' y no 'windows' porque el webview 'site-*' vive dentro de la misma ventana y no debe heredar permisos.",
+  "webviews": [
+    "phone-*"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "allow-boot",
+    "allow-screen",
+    "allow-arrange",
+    "allow-dissolve",
+    "allow-drag",
+    "allow-focus",
+    "allow-apply-view",
+    "allow-navigate",
+    "allow-history-go",
+    "allow-reload",
+    "allow-set-network",
+    "allow-freeze",
+    "allow-capture",
+    "allow-save-png",
+    "allow-watch-pick",
+    "allow-watch-stop",
+    "allow-perf",
+    "allow-save",
+    "allow-save-prefs",
+    "allow-clone-phone",
+    "allow-open-phone",
+    "allow-edit-phone",
+    "allow-delete-phone",
+    "allow-open-inspector",
+    "allow-open-devtools"
+  ]
+}

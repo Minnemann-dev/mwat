@@ -1,0 +1,467 @@
+//! Cada teléfono abierto: su ventana, el sitio que muestra y el estado que no se guarda.
+//!
+//! Los webviews se llaman `phone-<id>`, `site-<id>` e `inspector-<id>`. Un comando sabe a qué
+//! teléfono pertenece por el webview que lo llama, nunca por un argumento.
+use crate::{
+    cdp, glass,
+    inspector::{Change, Inspector},
+    keys,
+    perf::Perf,
+    place::Place,
+    session::{self, Session},
+    shape,
+    store::{self, Record, Store, MAIN},
+    watcher, Result,
+};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    ops::Deref,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tauri::{
+    ipc::{CommandArg, CommandItem, InvokeError},
+    webview::{NewWindowResponse, WebviewBuilder},
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl,
+    WebviewWindowBuilder, Window, WindowEvent, Wry,
+};
+use windows::Win32::Foundation::HWND;
+
+const EVENTS: &[&str] = &[
+    "Network.requestWillBeSent",
+    "Network.requestWillBeSentExtraInfo",
+    "Network.responseReceived",
+    "Network.responseReceivedExtraInfo",
+    "Network.requestServedFromCache",
+    "Network.loadingFinished",
+    "Network.loadingFailed",
+    "Runtime.consoleAPICalled",
+    "Runtime.exceptionThrown",
+    "Log.entryAdded",
+    "Page.frameNavigated",
+    "Page.navigatedWithinDocument",
+    "Page.frameStartedLoading",
+    "Page.frameStoppedLoading",
+    "Page.loadEventFired",
+    "Fetch.requestPaused",
+];
+
+pub struct App {
+    pub store: Mutex<Store>,
+    phones: Mutex<HashMap<String, Arc<Phone>>>,
+    /// Carpeta de datos alternativa, para probar sin tocar la del usuario.
+    folder: Option<PathBuf>,
+}
+
+pub struct Phone {
+    pub id: String,
+    pub app: AppHandle,
+    pub place: Arc<Place>,
+    pub inspector: Mutex<Inspector>,
+    pub perf: Mutex<Perf>,
+    /// Último user agent simulado, para reponerlo cuando las DevTools lo pisan.
+    pub user_agent: Mutex<Value>,
+    pub watching: Mutex<Option<(PathBuf, notify::RecommendedWatcher)>>,
+    /// Sesión por copiar antes de mostrar nada.
+    import: Mutex<Option<Session>>,
+    main_frame: Mutex<String>,
+    /// Aún no ha cargado ninguna página de verdad.
+    fresh: AtomicBool,
+}
+
+/// Teléfono al que pertenece el webview que llama a un comando.
+pub struct Me(Arc<Phone>);
+
+impl Deref for Me {
+    type Target = Arc<Phone>;
+    fn deref(&self) -> &Arc<Phone> {
+        &self.0
+    }
+}
+
+impl<'de> CommandArg<'de, Wry> for Me {
+    fn from_command(command: CommandItem<'de, Wry>) -> std::result::Result<Self, InvokeError> {
+        let webview = command.message.webview_ref();
+        owner(webview.label())
+            .and_then(|id| webview.state::<App>().phone(id))
+            .map(Me)
+            .ok_or_else(|| InvokeError::from("Este teléfono ya se cerró"))
+    }
+}
+
+fn owner(label: &str) -> Option<&str> {
+    let (kind, id) = label.split_once('-')?;
+    matches!(kind, "phone" | "inspector").then_some(id)
+}
+
+/// El sitio puede ir a cualquier parte salvo a la interfaz de la propia app.
+pub fn allowed(url: &Url) -> bool {
+    match url.scheme() {
+        "http" | "https" => !matches!(url.host_str(), Some("tauri.localhost" | "ipc.localhost" | "asset.localhost")),
+        "about" | "blob" | "data" => true,
+        _ => false,
+    }
+}
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+pub async fn pause(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms))).await;
+}
+
+/// Recorta el sitio; sin `show` queda invisible, pero la página no se entera.
+pub fn clip_site(site: &Webview, show: Vec<shape::Area>, cut: Vec<shape::Area>) -> Result<()> {
+    site.with_webview(move |wv| unsafe {
+        let mut hwnd = HWND::default();
+        if wv.controller().ParentWindow(&mut hwnd).is_ok() {
+            shape::clip(hwnd, &show, &cut);
+        }
+    })
+    .map_err(text)
+}
+
+impl App {
+    pub fn new(app: &AppHandle) -> Self {
+        let folder = std::env::var_os("MOVILVIEW_HOME").map(PathBuf::from);
+        let home = folder.clone().or_else(|| app.path().app_local_data_dir().ok()).unwrap_or_default();
+        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), folder }
+    }
+
+    pub fn phone(&self, id: &str) -> Option<Arc<Phone>> {
+        self.phones.lock().unwrap().get(id).cloned()
+    }
+
+    /// Escribe los cambios pendientes en disco.
+    pub fn flush(&self) -> Result<()> {
+        let pending = self.store.lock().unwrap().pending();
+        match pending {
+            Some((path, bytes)) => store::write(path, &bytes).map_err(|e| format!("No se pudieron guardar los cambios: {e}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Lista que ven todos los teléfonos en su tarjeta de clones.
+    pub fn list(&self) -> Value {
+        let open = self.phones.lock().unwrap();
+        let store = self.store.lock().unwrap();
+        let item = |p: &Record| {
+            json!({"id": p.id, "name": p.name, "tone": p.tone, "address": p.address, "open": open.contains_key(&p.id)})
+        };
+        store.data.phones.iter().map(item).collect()
+    }
+}
+
+pub fn broadcast(app: &AppHandle) {
+    let _ = app.emit("phones", app.state::<App>().list());
+}
+
+impl Phone {
+    pub fn site(&self) -> Result<Webview> {
+        self.app.get_webview(&format!("site-{}", self.id)).ok_or("El visor no está listo".into())
+    }
+
+    pub fn window(&self) -> Result<Window> {
+        self.app.get_window(&format!("phone-{}", self.id)).ok_or("La ventana ya se cerró".into())
+    }
+
+    /// Usa la carpeta de datos alternativa, si la hay.
+    pub fn with_folder<'a>(&self, window: WebviewWindowBuilder<'a, Wry, AppHandle>) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+        match &self.state().folder {
+            Some(folder) => window.data_directory(folder.clone()),
+            None => window,
+        }
+    }
+
+    pub fn state(&self) -> tauri::State<'_, App> {
+        self.app.state()
+    }
+
+    pub fn record(&self) -> Record {
+        self.state().store.lock().unwrap().find(&self.id).cloned().unwrap_or_default()
+    }
+
+    pub fn edit(&self, change: impl FnOnce(&mut Record)) {
+        self.state().store.lock().unwrap().edit_phone(&self.id, change);
+    }
+
+    pub fn emit(&self, event: &str, payload: impl Serialize + Clone) {
+        let _ = self.app.emit_to(format!("phone-{}", self.id), event, payload);
+    }
+
+    pub fn publish(&self, changes: Vec<Change>) {
+        let to = format!("inspector-{}", self.id);
+        for change in changes {
+            let _ = match change {
+                Change::Cleared => self.app.emit_to(to.as_str(), "cleared", ()),
+                Change::Entry(e) => self.app.emit_to(to.as_str(), "net", e),
+                Change::Console(c) => self.app.emit_to(to.as_str(), "console", c),
+            };
+        }
+    }
+
+    /// Al abrirse, las DevTools borran `navigator.platform`.
+    pub async fn restore_user_agent(&self) {
+        let ua = self.user_agent.lock().unwrap().clone();
+        if let (true, Ok(site)) = (ua.is_object(), self.site()) {
+            let _ = cdp::call(&site, "Emulation.setUserAgentOverride", ua).await;
+        }
+    }
+
+    pub fn watch(self: &Arc<Self>, path: PathBuf) -> Result<()> {
+        let phone = Arc::downgrade(self);
+        let watcher = watcher::watch(path.clone(), move || {
+            if let Some((phone, site)) = phone.upgrade().and_then(|p| p.site().ok().map(|s| (p, s))) {
+                tauri::async_runtime::block_on(async {
+                    let _ = cdp::call(&site, "Page.reload", json!({"ignoreCache": true})).await;
+                });
+                phone.emit("auto-reloaded", ());
+            }
+        })
+        .map_err(|e| format!("No se pudo vigilar la carpeta: {e}"))?;
+        *self.watching.lock().unwrap() = Some((path, watcher));
+        Ok(())
+    }
+
+    fn moved_to(&self, url: &Value) {
+        let Some(url) = url.as_str().filter(|u| u.starts_with("http") && !session::is_blank(u)) else { return };
+        self.edit(|r| r.address = url.into());
+        self.emit("url", url);
+        broadcast(&self.app);
+    }
+
+    fn on_cdp(self: &Arc<Self>, event: &str, p: Value) {
+        let main_frame = self.main_frame.lock().unwrap().clone();
+        let is_main = p["frameId"] == main_frame;
+        match event {
+            "Page.frameNavigated" => {
+                let frame = &p["frame"];
+                if frame["parentId"].is_null() {
+                    let id = frame["id"].as_str().unwrap_or_default();
+                    *self.main_frame.lock().unwrap() = id.into();
+                    self.inspector.lock().unwrap().set_main_frame(id);
+                    if let Some(url) = frame["unreachableUrl"].as_str() {
+                        self.emit("unreachable", url);
+                    }
+                    self.moved_to(&frame["url"]);
+                    let real = frame["url"].as_str().is_some_and(|u| u.starts_with("http") && !session::is_blank(u));
+                    if real && self.fresh.swap(false, SeqCst) {
+                        // «Atrás» no debe volver a las páginas vacías del arranque.
+                        self.later(|p| async move {
+                            let _ = cdp::call(&p.site()?, "Page.resetNavigationHistory", json!({})).await;
+                            Ok(())
+                        });
+                    }
+                }
+            }
+            "Page.navigatedWithinDocument" if is_main => self.moved_to(&p["url"]),
+            "Page.frameStartedLoading" if is_main => self.emit("loading", true),
+            "Page.frameStoppedLoading" if is_main => {
+                self.emit("loading", false);
+                self.later(|p| async move {
+                    p.restore_user_agent().await;
+                    Ok(())
+                });
+            }
+            "Fetch.requestPaused" => self.later(|phone| async move {
+                session::fulfill(&phone.site()?, p["requestId"].clone()).await;
+                Ok(())
+            }),
+            _ => {
+                self.perf.lock().unwrap().handle(event, &p, &main_frame);
+                let changes = self.inspector.lock().unwrap().handle(event, &p);
+                self.publish(changes);
+            }
+        }
+    }
+
+    fn later<F: std::future::Future<Output = Result<()>> + Send + 'static>(self: &Arc<Self>, work: impl FnOnce(Arc<Self>) -> F) {
+        tauri::async_runtime::spawn(work(self.clone()));
+    }
+
+    /// Crea el sitio dentro de la ventana y devuelve lo que no se pudo copiar de la sesión.
+    /// Termina cuando ya se escuchan los eventos: así no se pierde ninguno de la primera carga.
+    pub async fn boot(self: &Arc<Self>) -> Result<Vec<String>> {
+        if self.site().is_ok() {
+            return Ok(vec![]);
+        }
+        let popup = Arc::downgrade(self);
+        let label = format!("site-{}", self.id);
+        let mut builder = WebviewBuilder::new(label, WebviewUrl::External("about:blank".parse().map_err(text)?))
+            .devtools(true)
+            .on_navigation(allowed)
+            // Una pantalla de teléfono no tiene ventanas: los enlaces nuevos se abren aquí mismo.
+            .on_new_window(move |url, _| {
+                if let Some(site) = popup.upgrade().filter(|_| allowed(&url)).and_then(|p| p.site().ok()) {
+                    let _ = site.navigate(url);
+                }
+                NewWindowResponse::Deny
+            });
+        if let Some(profile) = store::profile(&self.id)? {
+            builder = builder.profile_identifier(profile);
+        }
+        if let Some(folder) = &self.state().folder {
+            builder = builder.data_directory(folder.clone());
+        }
+        let site = self
+            .window()?
+            .add_child(builder, LogicalPosition::new(0, 0), LogicalSize::new(1, 1))
+            .map_err(text)?;
+        clip_site(&site, vec![], vec![])?;
+        let phone = self.clone();
+        cdp::subscribe(&site, EVENTS, move |event, p| phone.on_cdp(event, p)).map_err(text)?;
+        let phone = self.clone();
+        keys::listen(&site, move |name| phone.emit("action", name)).map_err(text)?;
+        for domain in ["Page", "Network", "Runtime", "Log"] {
+            cdp::call(&site, &format!("{domain}.enable"), json!({})).await?;
+        }
+        // La primera petición llega antes que `Page.frameNavigated`: hay que conocer ya el marco.
+        let tree = cdp::call(&site, "Page.getFrameTree", json!({})).await?;
+        let frame = tree["frameTree"]["frame"]["id"].as_str().unwrap_or_default();
+        *self.main_frame.lock().unwrap() = frame.into();
+        self.inspector.lock().unwrap().set_main_frame(frame);
+        let import = self.import.lock().unwrap().take();
+        Ok(match import {
+            Some(session) => session::import(&site, session).await,
+            None => vec![],
+        })
+    }
+}
+
+/// Abre un teléfono o, si ya está abierto, lo trae al frente.
+pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<()> {
+    let state = app.state::<App>();
+    let record = state.store.lock().unwrap().find(id).cloned().ok_or("Ese teléfono ya no existe")?;
+    let label = format!("phone-{id}");
+    let phone = {
+        let mut phones = state.phones.lock().unwrap();
+        if phones.contains_key(id) {
+            if let Some(window) = app.get_window(&label) {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            return Ok(());
+        }
+        let phone = Arc::new(Phone {
+            id: id.into(),
+            app: app.clone(),
+            place: Place::new(record.center),
+            inspector: Default::default(),
+            perf: Default::default(),
+            user_agent: Default::default(),
+            watching: Default::default(),
+            import: Mutex::new(import),
+            main_frame: Default::default(),
+            fresh: AtomicBool::new(true),
+        });
+        phones.insert(id.into(), phone.clone());
+        phone
+    };
+    let mut tries = 0;
+    let window = loop {
+        let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("phone.html".into()))
+            .title(title(&record))
+            .transparent(true)
+            .decorations(false)
+            .shadow(false)
+            .resizable(false)
+            .maximizable(false)
+            .always_on_top(record.on_top)
+            .inner_size(400.0, 400.0)
+            // Sin esto Windows no deja que la ventana, casi toda invisible, supere la pantalla.
+            .max_inner_size(16000.0, 16000.0);
+        match phone.with_folder(builder).build() {
+            Ok(window) => break window,
+            // Al reabrir la app enseguida, el navegador anterior aún retiene la carpeta de datos.
+            Err(_) if tries < 20 => {
+                tries += 1;
+                pause(250).await;
+            }
+            Err(e) => {
+                state.phones.lock().unwrap().remove(id);
+                return Err(format!("No se pudo abrir la ventana: {e}"));
+            }
+        }
+    };
+    let hwnd = window.hwnd().map_err(text)?;
+    shape::clip(hwnd, &[], &[]);
+    let on_key = phone.clone();
+    keys::listen(window.as_ref(), move |name| on_key.emit("action", name)).map_err(text)?;
+    let (handle, hwnd) = (app.clone(), hwnd.0 as isize);
+    window.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            glass::forget(HWND(hwnd as _));
+            closed(&handle, &phone.id);
+        }
+    });
+    broadcast(app);
+    Ok(())
+}
+
+fn closed(app: &AppHandle, id: &str) {
+    let state = app.state::<App>();
+    let last = {
+        let mut phones = state.phones.lock().unwrap();
+        phones.remove(id);
+        phones.is_empty()
+    };
+    if last {
+        return app.exit(0);
+    }
+    if let Some(window) = app.get_webview_window(&format!("inspector-{id}")) {
+        let _ = window.close();
+    }
+    broadcast(app);
+}
+
+pub fn title(record: &Record) -> String {
+    if record.id == MAIN { "MovilView".into() } else { format!("{} · MovilView", record.name) }
+}
+
+/// Borra los perfiles anotados. Lo que el navegador aún retenga queda para la próxima vez.
+pub async fn empty_trash(app: &AppHandle) {
+    let state = app.state::<App>();
+    for _ in 0..12 {
+        let trash = state.store.lock().unwrap().data.trash.clone();
+        for id in &trash {
+            let Ok(Some(profile)) = store::profile(id) else { continue };
+            if app.remove_profile(profile).await.is_ok() {
+                state.store.lock().unwrap().edit(|d| d.trash.retain(|t| t != id));
+            }
+        }
+        if state.store.lock().unwrap().data.trash.is_empty() {
+            break;
+        }
+        pause(500).await;
+    }
+    if let Err(e) = state.flush() {
+        eprintln!("{e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_sitio_no_entra_en_la_interfaz() {
+        assert!(allowed(&"https://ejemplo.com".parse().unwrap()));
+        assert!(!allowed(&"http://tauri.localhost/phone.html".parse().unwrap()));
+        assert!(!allowed(&"file:///C:/x".parse().unwrap()));
+    }
+
+    #[test]
+    fn cada_comando_sabe_su_telefono() {
+        assert_eq!(owner("phone-main"), Some("main"));
+        assert_eq!(owner("inspector-0f8f"), Some("0f8f"));
+        assert_eq!(owner("site-main"), None, "el sitio no puede llamar comandos");
+        assert_eq!(owner("main"), None);
+    }
+}

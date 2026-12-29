@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Carga</title>
+<link rel="stylesheet" href="/recurso.css?ms=80&kb=30">
+<style>body { margin: 0; padding: 24px; font: 17px system-ui; background: #eef3f3; } img { width: 100%; border-radius: 12px; margin: 8px 0; }</style>
+</head>
+<body><h1>Página con recursos</h1><img src="/recurso.svg?ms=150&kb=90" alt=""><img src="/recurso.svg?ms=260&kb=40&b" alt=""><p id="datos">Cargando…</p>
+<script src="/recurso.js?ms=120&kb=180"></script><script src="/recurso.js?ms=90&kb=60&b" defer></script>
+<script>
+Promise.all([fetch("/api/ok?ms=60"), fetch("/api/ok?ms=420&informe"), fetch("/api/error?ms=30")]).then(async ([a]) => { document.getElementById("datos").textContent = `${(await a.json()).items.length} elementos`; document.body.dataset.listo = "1"; });
+</script></body></html>

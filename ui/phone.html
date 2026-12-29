@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>MovilView</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="phone.css">
+</head>
+<body>
+<div id="phone">
+  <div id="frame"></div>
+  <div id="screen">
+    <img id="still" alt="" hidden>
+    <button id="zone-address" class="hot" data-do="address" title="Cambiar la dirección (Ctrl+L)" aria-label="Cambiar la dirección"></button>
+    <button id="zone-reload" class="hot" data-do="reload" title="Recargar (F5)" aria-label="Recargar"></button>
+    <button id="zone-back" class="hot" data-do="back" title="Atrás" aria-label="Atrás"></button>
+    <button id="zone-forward" class="hot" data-do="forward" title="Adelante" aria-label="Adelante"></button>
+    <i id="progress"></i>
+    <section id="sheet" hidden></section>
+    <svg id="cutout" aria-hidden="true"></svg>
+  </div>
+  <button id="side-address" class="side" data-do="address" data-icon="globe" title="Cambiar la dirección (Ctrl+L)" aria-label="Cambiar la dirección"></button>
+  <button id="side-cards" class="side" data-do="cards" data-icon="sliders-horizontal" title="Mostrar u ocultar las opciones (F9)" aria-label="Mostrar u ocultar las opciones"></button>
+</div>
+
+<header id="tag" class="glass capsule"><i class="dot"></i><strong id="name"></strong>
+  <button id="minimize" class="plain round extra" data-icon="minus" title="Minimizar" aria-label="Minimizar"></button>
+  <button id="close" class="plain round extra" data-do="close" data-icon="x" title="Cerrar (Ctrl+W)" aria-label="Cerrar"></button>
+</header>
+
+<form id="bar" class="glass capsule extra">
+  <button type="button" class="plain round" data-do="back" data-icon="chevron-left" title="Atrás" aria-label="Atrás"></button>
+  <button type="button" class="plain round" data-do="forward" data-icon="chevron-right" title="Adelante" aria-label="Adelante"></button>
+  <input id="url" spellcheck="false" autocomplete="off" placeholder="Escribe una dirección" aria-label="Dirección">
+  <button type="button" class="plain round" data-do="reload" data-icon="rotate-cw" title="Recargar (F5)" aria-label="Recargar"></button>
+</form>
+<output id="toast" class="glass capsule" hidden></output>
+
+<div id="left" class="column">
+  <section class="glass card extra" id="card-devices"><div class="zone">
+    <h2>Dispositivo</h2>
+    <div id="devices" role="listbox" aria-label="Dispositivo"></div>
+    <form id="custom" hidden>
+      <label>Ancho<input name="width" type="number" min="200" max="2000" required></label>
+      <label>Alto<input name="height" type="number" min="200" max="3000" required></label>
+      <label>Densidad<input name="dpr" type="number" min="1" max="4" step="any" required></label>
+    </form>
+  </div></section>
+  <section class="glass card extra" id="card-conditions"><div class="zone">
+    <div class="pick" id="mode" role="radiogroup" aria-label="Vista"><button data-value="browser" title="Con las barras del navegador">Navegador</button><button data-value="full" title="Como una app instalada (F11)">Pantalla completa</button></div>
+    <div class="pick" id="network" role="radiogroup" aria-label="Red"><button data-value="online" title="Sin límite">Normal</button><button data-value="4g">4G</button><button data-value="slow3g" title="3G lento">3G</button><button data-value="offline" title="Sin conexión">Sin red</button></div>
+    <div class="row"><span>Tamaño</span><button id="smaller" class="round" data-do="smaller" data-icon="minus" title="Más pequeño (Ctrl −)" aria-label="Más pequeño"></button><output id="percent"></output><button id="bigger" class="round" data-do="bigger" data-icon="plus" title="Más grande (Ctrl +)" aria-label="Más grande"></button><button id="fit" data-do="fit" title="Ajustar a la pantalla (Ctrl 0)">Ajustar</button></div>
+    <div class="row"><span>Recargar al guardar</span><button id="watch" title="Elige la carpeta de tu proyecto: la página se recarga al guardar">Elegir carpeta</button></div>
+    <label class="row"><span>Siempre encima</span><input id="on-top" class="switch" type="checkbox" role="switch"></label>
+  </div></section>
+  <section class="glass card extra" id="card-look"><div class="zone">
+    <div id="tone"></div>
+    <label class="row"><span>Transparencia</span><input id="clear" type="range" min="0" max="1" step="0.05"></label>
+    <div class="pick" id="theme" role="radiogroup" aria-label="Tema"><button data-value="auto">Automático</button><button data-value="light">Claro</button><button data-value="dark">Oscuro</button></div>
+  </div></section>
+</div>
+
+<div id="right" class="column">
+  <section class="glass card extra" id="card-actions"><div class="zone actions">
+    <button class="plain" data-do="rotate" data-icon="rotate-ccw-square" title="Girar (F8)">Girar</button>
+    <button class="plain" data-do="capture" data-icon="camera" title="Guardar un PNG con el marco">Captura</button>
+    <button class="plain" data-do="clone" data-icon="copy-plus" title="Abrir otro teléfono (Ctrl+D)">Clonar</button>
+    <button class="plain" data-do="inspector" data-icon="square-terminal" title="APIs, consola y datos (F12)">Inspector</button>
+  </div></section>
+  <section class="glass card extra" id="card-perf"><div class="zone">
+    <header><h2>Rendimiento</h2><button class="plain small" data-do="reload-hard" title="Recargar sin usar la caché (Ctrl+F5)">Medir sin caché</button></header>
+    <p id="verdict"><span id="lead"></span> <strong id="ready"></strong><b id="rate"><i></i><span id="word"></span></b></p>
+    <div id="flow" role="table" aria-label="Carga por tipo de recurso"></div>
+    <div id="axis"><span>0</span><span id="end"></span></div>
+    <dl id="apis"></dl>
+  </div></section>
+  <section class="glass card extra" id="card-phones"><div class="zone">
+    <header><h2>Teléfonos</h2><button class="plain round small" data-do="clone" data-icon="plus" title="Clonar (Ctrl+D)" aria-label="Clonar"></button></header>
+    <ul id="phones"></ul>
+  </div></section>
+</div>
+<script type="module" src="phone.js"></script>
+</body>
+</html>

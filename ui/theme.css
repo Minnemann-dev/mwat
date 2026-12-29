@@ -1,28 +1,105 @@
+@font-face { font-family: Inter; src: url("fonts/inter.woff2") format("woff2"); font-weight: 100 900; }
+
+/* Cada tono es un matiz (--h) y una saturación (--c); todo lo demás se deriva de ahí.
+   --clear es la transparencia elegida, de 0 a 1. Los topes de --text mantienen el texto con
+   contraste 4,5:1 sobre cualquier fondo: test/look.mjs lo comprueba. */
 :root {
-  color-scheme: light;
-  --bg: #e9eaed; --panel: #f8f8fa; --field: #fff; --ink: #1a1c20; --soft: #646872;
-  --line: #d5d7dd; --hover: #ebecf0; --accent: #c8401b; --on-accent: #fff; --dot: #cfd1d8;
-  --bad: #c4232b; --warn: #8f5a00; --good: #1b7a45; --pick: #fbe7e0;
-  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  color: var(--ink); background: var(--bg);
-}
-:root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #121316; --panel: #1b1d21; --field: #25272d; --ink: #eceded; --soft: #9a9ea9;
-  --line: #31343b; --hover: #282b31; --accent: #ff7a52; --on-accent: #24100a; --dot: #282a30;
-  --bad: #ff7b7f; --warn: #e9b35c; --good: #63cf90; --pick: #3a2620;
+  --h: 260; --c: 0; --n: 1; --clear: .65;
+  --rim: calc(.9 - .62 * var(--clear));
+  --text: calc(.97 - .23 * var(--clear));
+  --zone: calc(1 - (1 - var(--text)) / (1 - var(--rim)));
+  --tint: oklch(.235 calc(var(--c) * .42) var(--h));
+  --ink: oklch(.99 calc(var(--c) * .04) var(--h));
+  --soft: oklch(.905 calc(var(--c) * .14) var(--h));
+  --accent: oklch(calc(.82 + .12 * var(--n)) calc(var(--c) * .85) var(--h));
+  --on-accent: oklch(.21 calc(var(--c) * .35) var(--h));
+  --fill: rgb(255 255 255 / .1); --fill-over: rgb(255 255 255 / .18); --line: rgb(255 255 255 / .13);
+  --shine: rgb(255 255 255 / .6); --shade: rgb(255 255 255 / .1);
+  --good: oklch(.8 .17 150); --warn: oklch(.85 .15 85); --bad: oklch(.78 .14 25);
+  --shadow: 0 6px 16px rgb(0 0 0 / .3), 0 1px 3px rgb(0 0 0 / .28);
+  font: 13px/1.4 Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
 }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --tint: oklch(.975 calc(var(--c) * .15) var(--h));
+  --ink: oklch(.2 calc(var(--c) * .25) var(--h));
+  --soft: oklch(.36 calc(var(--c) * .4) var(--h));
+  --accent: oklch(calc(.5 - .22 * var(--n)) var(--c) var(--h));
+  --on-accent: #fff;
+  --fill: rgb(0 0 0 / .065); --fill-over: rgb(0 0 0 / .12); --line: rgb(0 0 0 / .1);
+  --shine: rgb(255 255 255 / .95); --shade: rgb(255 255 255 / .3);
+  --good: oklch(.46 .13 150); --warn: oklch(.47 .1 70); --bad: oklch(.48 .19 25);
+  --shadow: 0 6px 16px rgb(0 0 0 / .2), 0 1px 3px rgb(0 0 0 / .18);
+}
+
+/* Una variable se resuelve donde se declara: lo que lleva tono propio necesita la suya. */
+:root, .tone { --dot: oklch(.74 var(--c) var(--h)); }
+:root[data-theme="light"], [data-theme="light"] .tone { --dot: oklch(.62 var(--c) var(--h)); }
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; height: 100vh; overflow: hidden; }
-button, select, input { font: inherit; color: inherit; }
-button, select {
-  background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 5px 11px; min-height: 30px;
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+body { user-select: none; cursor: default; }
+button, input { font: inherit; color: inherit; }
+h2 { font-size: 12px; font-weight: 600; margin: 0; color: var(--soft); }
+.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Cristal: el desenfoque lo pone Windows detrás. Los bordes dejan pasar más que el interior. */
+.glass { background: oklch(from var(--tint) l c h / var(--rim)); box-shadow: var(--shadow); }
+.glass::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(150deg, var(--shine), var(--shade) 32%, var(--shade) 68%, var(--shine));
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
-button:hover:not(:disabled), select:hover { background: var(--hover); }
+.zone, .glass.dense::after { background: oklch(from var(--tint) l c h / var(--zone)); }
+
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 0 11px;
+  border: 0; border-radius: 10px; background: var(--fill); transition: background .12s;
+}
+button:hover:not(:disabled) { background: var(--fill-over); }
+button:active:not(:disabled) { transform: scale(.97); }
 button:disabled { opacity: .45; }
-button.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
-button.primary:hover { background: var(--accent); filter: brightness(1.08); }
-button.quiet { background: none; border-color: transparent; color: var(--soft); }
-input { background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; min-height: 30px; min-width: 0; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.plain { background: none; }
+button.plain:hover:not(:disabled) { background: var(--fill); }
+button.round { width: 30px; padding: 0; border-radius: 50%; flex: none; }
+button.main { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.main:hover:not(:disabled) { background: var(--accent); filter: brightness(1.06); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+input:is([type=text], [type=search], [type=number], :not([type])) {
+  min-width: 0; min-height: 32px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--fill); user-select: text;
+}
+input::placeholder { color: var(--soft); }
+input[type=number] { appearance: textfield; }
+input::-webkit-inner-spin-button, input[type=search]::-webkit-search-cancel-button { display: none; }
+
+/* Selector de una opción entre varias */
+.pick { display: flex; background: var(--fill); border-radius: 10px; padding: 2px; }
+.pick button { flex: 1; min-height: 26px; padding: 0 6px; border-radius: 8px; background: none; white-space: nowrap; }
+.pick button:hover:not([aria-checked=true]) { background: var(--fill); }
+.pick [aria-checked=true], .pick [aria-selected=true] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+
+.swatches { display: flex; justify-content: space-between; align-items: center; }
+.swatches > * { width: 22px; height: 22px; min-height: 0; padding: 0; border-radius: 50%; position: relative; background: var(--dot); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .18), inset 0 1px 1px rgb(255 255 255 / .5); }
+.swatches > :hover:not(:disabled) { background: var(--dot); }
+.swatches > [aria-checked=true] { outline: 2px solid var(--ink); outline-offset: 2px; }
+.swatches > label { background: conic-gradient(oklch(.75 .17 25), oklch(.8 .16 90), oklch(.75 .17 150), oklch(.72 .14 230), oklch(.68 .18 300), oklch(.75 .17 25)); overflow: hidden; }
+.swatches input { position: absolute; inset: -8px; width: 200%; height: 200%; opacity: 0; }
+
+input[type=range] { appearance: none; width: 100%; height: 22px; margin: 0; background: none; }
+input[type=range]::-webkit-slider-runnable-track { height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--at, 50%), var(--fill-over) var(--at, 50%)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -6.5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / .4); }
+
+.switch { appearance: none; width: 38px; height: 22px; margin: 0; border-radius: 11px; background: var(--fill-over); position: relative; transition: background .15s; flex: none; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .4); transition: translate .15s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { translate: 16px; }
+:root:not([data-theme="light"]) .switch:checked::after { background: var(--on-accent); }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 5px; background: var(--fill-over) content-box; }
+::-webkit-scrollbar-corner { background: none; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }

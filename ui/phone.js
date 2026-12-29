@@ -1,0 +1,498 @@
+// El teléfono: estado, posición de todo, navegación y lo que se muestra en su pantalla.
+import { cutoutSvg, frameSvg, geometry } from "./frame.js";
+import { applyLook, isDark, paintIcons, PREFS, system } from "./look.js";
+import { bounds, fitScale, grow, MARGIN, plan, windowSize } from "./plan.js";
+import { mountCards } from "./cards.js";
+import * as sheets from "./sheets.js";
+
+const { invoke } = window.__TAURI__.core;
+// El `listen` global recibe los eventos de todos los teléfonos; este, solo los propios.
+const webview = window.__TAURI__.webview.getCurrentWebview();
+const native = window.__TAURI__.window.getCurrentWindow();
+const $ = (id) => document.getElementById(id);
+const body = document.body.classList;
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const fade = () => (calm.matches ? 0 : 180);
+
+const start = await invoke("boot");
+// Ajustes de la versión 1, que los guardaba en el navegador.
+const old = start.record.view ? {} : JSON.parse(localStorage.getItem("settings") ?? "{}");
+
+const app = {
+  id: start.id, phones: start.phones, glass: start.glass, watching: start.watching, onTop: start.record.onTop,
+  prefs: { ...PREFS, recent: old.recent ?? [], theme: old.theme ?? PREFS.theme, ...start.prefs },
+  view: {
+    device: old.device ?? "iphone-16-pro", landscape: old.landscape ?? false, full: old.full ?? false,
+    zoom: Number(old.zoom) || "fit", custom: old.custom ?? { width: 390, height: 780, dpr: 3 }, ...start.record.view,
+  },
+  devices: [],
+  network: "online",
+  url: "",
+  loaded: false, // hay una página a la vista
+  open: false, // tarjetas desplegadas
+  scale: 1,
+};
+const customDevice = () => ({ id: "custom", name: "A medida", os: "custom", cutout: "none", radius: 18, status: 0, model: "", body: "#5a5d66", ...app.view.custom });
+app.devices = [...start.devices, customDevice()];
+const current = () => app.devices.find((d) => d.id === app.view.device) ?? app.devices[0];
+const mine = () => app.phones.find((p) => p.id === app.id) ?? start.record;
+const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
+
+const save = () => invoke("save", { view: app.view, onTop: app.onTop });
+const savePrefs = () => invoke("save_prefs", { prefs: app.prefs });
+const attempt = (work) => async (...args) => {
+  try { return await work(...args); } catch (e) { say(String(e), true); }
+};
+
+// --- Posición ----------------------------------------------------------------
+
+let work; // área útil de la pantalla
+let win; // tamaño de la ventana y centro del teléfono
+let covered = true; // el sitio está oculto detrás de una imagen o de una hoja
+let turning = false;
+let toasting = false;
+
+async function measure() {
+  const s = await invoke("screen");
+  const k = devicePixelRatio;
+  const next = { x: s.x / k, y: s.y / k, w: s.w / k, h: s.h / k };
+  const same = work && next.w === work.w && next.h === work.h;
+  work = next;
+  return !same;
+}
+
+const put = (node, r) => { for (const [side, key] of [["left", "x"], ["top", "y"], ["width", "w"], ["height", "h"]]) node.style[side] = `${r[key]}px`; };
+const px = (n) => Math.round(n * devicePixelRatio);
+const area = ({ x, y, w, h, r = 0 }) => ({ x: px(x), y: px(y), w: px(x + w) - px(x), h: px(y + h) - px(y), r: px(r) });
+
+/** Zona del sitio en la ventana y lo que se recorta de ella. */
+function siteAreas(d, g, phone) {
+  const k = phone.w / g.totalW;
+  const inside = (r) => ({ x: px((r.x - g.site.x) * k), y: px((r.y - g.site.y) * k), w: px(r.w * k), h: px(r.h * k), r: px(r.r * k) });
+  return {
+    site: area({ x: phone.x + (g.mx + g.site.x) * k, y: phone.y + (g.my + g.site.y) * k, w: g.site.w * k, h: g.site.h * k }),
+    clip: covered ? null : inside({ x: 0, y: 0, w: g.W, h: g.H, r: d.radius }),
+    holes: g.controls || !g.hole ? [] : [inside(g.hole)],
+  };
+}
+
+function compute() {
+  const d = current();
+  const { landscape, full, zoom } = app.view;
+  app.scale = zoom === "fit" ? fitScale(d, work) : zoom;
+  const natural = (id) => { $(id).style.maxHeight = "none"; return $(id).offsetHeight; };
+  $("tag").style.width = "";
+  win = windowSize(app.devices, work, zoom === "fit" ? [] : [[d, zoom]]);
+  const p = plan({ d, landscape, scale: app.scale, work, win, left: natural("left"), right: natural("right"), tag: $("tag").offsetWidth });
+  return { d, g: geometry(d, landscape, full), p };
+}
+
+const clock = () => { const now = new Date(); return `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`; };
+const frameOptions = () => ({ landscape: app.view.landscape, full: app.view.full, dark: isDark(app.prefs), host: hostOf(app.url), time: clock() });
+
+let drawn = "";
+function draw() {
+  const { d, g, p } = compute();
+  const k = p.phone.w / g.totalW;
+  const on = (r) => ({ x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k });
+  const options = frameOptions();
+  const key = JSON.stringify([d, options]);
+  if (key !== drawn) {
+    drawn = key;
+    $("frame").innerHTML = frameSvg(d, g, options);
+    $("cutout").setAttribute("viewBox", `0 0 ${g.W} ${g.H}`);
+    $("cutout").innerHTML = cutoutSvg(d, g, options.landscape);
+  }
+  put($("phone"), p.phone);
+  $("phone").style.setProperty("--round", `${g.outer * k}px`);
+  $("phone").style.setProperty("--edge", `${g.edge * k}px`);
+  put($("screen"), on({ x: g.mx, y: g.my, w: g.W, h: g.H }));
+  $("screen").style.borderRadius = `${d.radius * k}px`;
+  $("screen").classList.toggle("empty", !app.loaded);
+  put($("still"), on(g.site));
+  for (const [id, { y, h }] of [["side-address", g.keys[0]], ["side-cards", g.keys[1]]]) {
+    const height = Math.max(40, h * k);
+    $(id).style.top = `${(y + h / 2) * k - height / 2}px`;
+    $(id).style.height = `${height}px`;
+  }
+
+  const at = g.controls;
+  const button = (c, w = 44) => c && { x: c.x - w / 2, y: c.y - 19, w, h: 38 };
+  const zones = at && { address: { ...at.pill, w: at.pill.w - 42 }, reload: { ...at.pill, x: at.pill.x + at.pill.w - 42, w: 42 }, back: button(at.back), forward: button(at.forward) };
+  for (const name of ["address", "reload", "back", "forward"]) {
+    $(`zone-${name}`).hidden = !zones?.[name];
+    if (zones?.[name]) put($(`zone-${name}`), on(zones[name]));
+  }
+  $("progress").hidden = !at;
+  if (at) { $("progress").style.top = `${(at.pill.y + at.pill.h - 3) * k}px`; $("progress").style.left = `${at.pill.x * k}px`; }
+  const notch = d.cutout === "none" ? 0 : d.status * k;
+  $("sheet").style.setProperty("--top", `${options.landscape ? 14 : Math.max(d.status * k + 10, 18)}px`);
+  $("sheet").style.paddingLeft = options.landscape && notch ? `${notch + 12}px` : "";
+
+  put($("tag"), p.tag);
+  put($("bar"), p.bar);
+  put($("toast"), p.bar);
+  for (const side of ["left", "right"]) {
+    put($(side), p[side]);
+    $(side).style.height = "";
+    $(side).style.maxHeight = `${p.limit}px`;
+  }
+  cards.refresh();
+  return { d, g, p };
+}
+
+/** Piezas de cristal a la vista. El nombre permite que cambien de tamaño sin parpadear. */
+function panes(open = app.open) {
+  if (turning) return [];
+  const rect = (node) => { const { x, y, width: w, height: h } = node.getBoundingClientRect(); return { x, y, w, h, r: Math.min(h / 2, node.classList.contains("card") ? 26 : 99) }; };
+  const list = open ? [...document.querySelectorAll(".card")].map((c) => [c.id, rect(c)]) : [];
+  if (open || app.id !== "main") list.push(["tag", rect($("tag"))]);
+  if (open || toasting) list.push(["bottom", rect($("bar"))]);
+  return list;
+}
+
+async function pass({ ms, slide, sweep }) {
+  const { d, g, p } = sweep ? compute() : draw();
+  const list = panes();
+  const show = [p.phone, ...list.map(([, r]) => r)];
+  if (sweep) {
+    // Al girar, el teléfono barre un círculo.
+    const size = Math.hypot(p.phone.w, p.phone.h);
+    show.push({ x: win.cx - size / 2, y: win.cy - size / 2, w: size, h: size, r: size / 2 }, ...sweep);
+  }
+  const areas = siteAreas(d, g, p.phone);
+  await invoke("arrange", {
+    layout: {
+      size: [px(win.W), px(win.H)], center: [px(win.cx), px(win.cy)], bounds: area(bounds(show.slice(0, list.length + 1))),
+      show: show.map((r) => area(grow(r, MARGIN))), panes: app.glass ? list.map(([id, r]) => ({ id, area: area(r) })) : [],
+      ms, slide, ...areas,
+    },
+  });
+  await applyView(d, g, areas.site.w / devicePixelRatio / g.site.w);
+}
+
+let applied = "";
+async function applyView(d, g, zoom) {
+  const view = {
+    width: g.site.w, height: g.site.h, screenWidth: g.W, screenHeight: g.H, dpr: d.dpr, zoom,
+    landscape: app.view.landscape, dark: isDark(app.prefs), os: d.os, model: d.model, insets: g.safe,
+  };
+  const key = JSON.stringify(view);
+  if (key === applied) return;
+  await invoke("apply_view", { view });
+  applied = key;
+}
+
+let running = null;
+let queued = null;
+/** Recoloca todo. Si llegan más peticiones mientras tanto, se hace una sola pasada más. */
+function layout({ ms = 0, slide = false, sweep = null } = {}) {
+  if (running) {
+    queued = { ms: Math.max(ms, queued?.ms ?? 0), slide: slide || !!queued?.slide, sweep: sweep ?? queued?.sweep };
+    return running;
+  }
+  running = (async () => {
+    for (let job = { ms, slide, sweep }; job; ) {
+      queued = null;
+      await pass(job);
+      job = queued;
+    }
+  })().catch((e) => console.error(e)).finally(() => (running = null));
+  return running;
+}
+
+// --- Tarjetas ----------------------------------------------------------------
+
+async function toggle(open = !app.open) {
+  if (open === app.open || turning) return;
+  app.open = open;
+  if (open) {
+    body.add("wide");
+    await layout({ ms: fade(), slide: true });
+    if (!app.open) return;
+    body.add("open");
+    cards.poll();
+  } else {
+    body.remove("open");
+    invoke("dissolve", { keep: panes().map(([id]) => id), ms: fade() });
+    await sleep(fade());
+    if (app.open) return;
+    body.remove("wide");
+    await layout({ slide: true });
+  }
+}
+
+let toastTimer;
+function say(text, bad = false) {
+  const toast = $("toast");
+  toast.replaceChildren(Object.assign(document.createElement("span"), { textContent: text, title: text }));
+  toast.classList.toggle("bad", bad);
+  toast.hidden = false;
+  $("bar").style.visibility = "hidden";
+  toasting = true;
+  layout({ ms: fade() });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.hidden = true;
+    $("bar").style.visibility = "";
+    toasting = false;
+    layout();
+  }, bad ? 7000 : 4000);
+}
+
+/** Cambia vista o dispositivo y lo recuerda. */
+async function set(change) {
+  Object.assign(app.view, change);
+  save();
+  await layout({ slide: true });
+}
+
+// --- Pantalla del teléfono ---------------------------------------------------
+
+/** Sustituye el sitio por una imagen suya: por encima de un sitio no se puede dibujar. */
+async function cover() {
+  if (covered) return;
+  const image = $("still");
+  const shot = await Promise.race([invoke("freeze"), sleep(500)]).catch(() => null);
+  if (shot) {
+    image.src = `data:image/jpeg;base64,${shot}`;
+    await image.decode().catch(() => {});
+  }
+  image.hidden = !shot;
+  covered = true;
+  await layout();
+}
+async function uncover() {
+  if (!app.loaded) return;
+  covered = false;
+  await layout();
+  $("still").hidden = true;
+}
+
+let sheet = null;
+async function show(name, options = {}) {
+  sheet = name;
+  if (name !== "waiting") await cover();
+  if (sheet !== name) return;
+  const close = app.loaded ? hide : null;
+  const { nodes, focus } = sheets[name]({ close, ...options });
+  $("sheet").replaceChildren(...nodes.filter(Boolean));
+  $("sheet").hidden = false;
+  $("sheet").scrollTop = 0;
+  if (focus) {
+    await invoke("focus", { site: false });
+    focus();
+  }
+}
+async function hide() {
+  if (!sheet) return;
+  if (!app.loaded) return showAddress();
+  sheet = null;
+  await uncover();
+  if (sheet) return;
+  $("sheet").hidden = true;
+  invoke("focus", { site: true });
+}
+
+const showAddress = (options = {}) => show("address", { value: app.url, recent: app.prefs.recent, go, ...options });
+
+async function go(address) {
+  const url = await invoke("navigate", { address });
+  app.url = url;
+  app.prefs.recent = [url, ...app.prefs.recent.filter((u) => u !== url)].slice(0, 12);
+  savePrefs();
+  $("url").value = sheets.short(url);
+  if (app.loaded) hide();
+  else show("waiting", { host: hostOf(url), cancel: () => showAddress() });
+  layout();
+}
+
+webview.listen("url", ({ payload }) => {
+  app.url = payload;
+  if (document.activeElement !== $("url")) $("url").value = sheets.short(payload);
+  if (app.loaded) return void layout();
+  app.loaded = true;
+  hide();
+});
+webview.listen("unreachable", ({ payload }) => {
+  app.loaded = false;
+  covered = true;
+  $("still").hidden = true;
+  showAddress({ value: payload, error: `No responde ${hostOf(payload)}. ¿Está encendido el servidor?` });
+});
+webview.listen("loading", ({ payload }) => body.toggle("loading", payload));
+webview.listen("auto-reloaded", () => say("Recargado al guardar"));
+
+// --- Girar -------------------------------------------------------------------
+
+async function rotate() {
+  if (turning) return;
+  const { landscape } = app.view;
+  if (calm.matches) return set({ landscape: !landscape });
+  await cover();
+  const before = panes().map(([, r]) => r);
+  turning = true;
+  body.add("turning");
+  body.remove("open");
+  invoke("dissolve", { keep: [], ms: 120 });
+  app.view.landscape = !landscape;
+  save();
+  // La página se recoloca oculta mientras el teléfono gira.
+  const ready = layout({ sweep: before });
+  const spin = $("phone").animate([{ rotate: "0deg" }, { rotate: `${landscape ? 90 : -90}deg` }], { duration: 360, easing: "cubic-bezier(.4,.05,.15,1)", fill: "forwards" });
+  await Promise.all([spin.finished, ready]);
+  spin.cancel();
+  turning = false;
+  body.remove("turning");
+  if (sheet) await layout({ ms: fade(), slide: true });
+  else await uncover().then(() => layout({ ms: fade(), slide: true }));
+  if (app.open) body.add("open");
+}
+
+// --- Captura -----------------------------------------------------------------
+
+const load = (src) => new Promise((ok, fail) => {
+  const image = new Image();
+  image.onload = () => ok(image);
+  image.onerror = () => fail("No se pudo componer la captura");
+  image.src = src;
+});
+const dataUrl = (blob) => new Promise((ok) => { const reader = new FileReader(); reader.onload = () => ok(reader.result); reader.readAsDataURL(blob); });
+
+export async function compose() {
+  const d = current();
+  const { landscape, full } = app.view;
+  const g = geometry(d, landscape, full);
+  const shot = await load(`data:image/png;base64,${await invoke("capture")}`);
+  // Un SVG usado como imagen no puede cargar tipografías: tiene que llevarla dentro.
+  const font = await dataUrl(await (await fetch("fonts/inter.woff2")).blob());
+  const style = `@font-face{font-family:Inter;font-weight:100 900;src:url(${font})}`;
+  const svg = await load(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(frameSvg(d, g, { ...frameOptions(), style, cutout: true }))}`);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(g.totalW * d.dpr);
+  canvas.height = Math.round(g.totalH * d.dpr);
+  const c = canvas.getContext("2d");
+  c.scale(d.dpr, d.dpr);
+  c.drawImage(svg, 0, 0, g.totalW, g.totalH);
+  c.translate(g.mx, g.my);
+  const shape = new Path2D();
+  shape.roundRect(0, 0, g.W, g.H, d.radius);
+  if (full && g.hole) shape.roundRect(g.hole.x, g.hole.y, g.hole.w, g.hole.h, g.hole.r);
+  c.clip(shape, "evenodd");
+  c.drawImage(shot, g.site.x, g.site.y, g.site.w, g.site.h);
+  return canvas;
+}
+
+async function capture() {
+  if (!app.loaded) return say("Abre primero una página", true);
+  const canvas = await compose();
+  const stamp = new Date().toLocaleString("sv").replace(/[ :]/g, "-");
+  const path = await invoke("save_png", { data: canvas.toDataURL("image/png").split(",")[1], name: `${current().id}-${stamp}.png` });
+  if (path) say(`Captura guardada: ${path.split(/[\\/]/).pop()}`);
+}
+
+// --- Acciones ----------------------------------------------------------------
+
+const zoomBy = (step) => set({ zoom: Math.min(1.5, Math.max(0.4, Math.round((app.scale + step * 0.1) * 10) / 10)) });
+const actions = {
+  address: () => (sheet === "address" ? hide() : showAddress()),
+  cards: () => toggle(),
+  rotate,
+  capture,
+  full: () => set({ full: !app.view.full }),
+  back: () => invoke("history_go", { delta: -1 }),
+  forward: () => invoke("history_go", { delta: 1 }),
+  reload: () => app.url && invoke("reload", { hard: false }),
+  "reload-hard": () => app.url && invoke("reload", { hard: true }),
+  inspector: () => invoke("open_inspector"),
+  devtools: () => invoke("open_devtools"),
+  bigger: () => zoomBy(1),
+  smaller: () => zoomBy(-1),
+  fit: () => set({ zoom: "fit" }),
+  close: () => native.close(),
+  clone: () => show("clone", {
+    phones: app.phones, host: app.loaded ? hostOf(app.url) : "", close: hide,
+    run: async (options) => { await invoke("clone_phone", { ...options, width: px($("phone").offsetWidth) }); hide(); },
+  }),
+  /** El sitio cambió de user agent o densidad, que solo se aplican del todo al recargar. */
+  async device(id) {
+    await set({ device: id });
+    if (app.loaded) await invoke("reload", { hard: false });
+  },
+  async custom(size) {
+    app.view.custom = size;
+    app.devices[app.devices.length - 1] = customDevice();
+    await set({});
+  },
+  onTop(value) { app.onTop = value; return save(); },
+  prefs(change) { Object.assign(app.prefs, change); savePrefs(); },
+  tone: (tone) => invoke("edit_phone", { id: app.id, name: mine().name, tone }),
+  async network(profile) { await invoke("set_network", { profile }); app.network = profile; cards.refresh(); },
+  async watch() {
+    if (app.watching) { await invoke("watch_stop"); app.watching = null; }
+    else app.watching = await invoke("watch_pick");
+    layout();
+  },
+  open: (id) => invoke("open_phone", { id }),
+  edit: (phone) => show("edit", { phone, close: hide, run: async (o) => { await invoke("edit_phone", { id: phone.id, ...o }); hide(); } }),
+  remove: (phone) => show("remove", { phone, close: hide, run: async () => { await invoke("delete_phone", { id: phone.id }); hide(); } }),
+};
+for (const [name, work] of Object.entries(actions)) actions[name] = attempt(work);
+
+webview.listen("action", ({ payload }) => actions[payload]());
+document.addEventListener("click", (e) => {
+  const button = e.target.closest("[data-do]");
+  if (button) actions[button.dataset.do]();
+});
+$("minimize").onclick = () => native.minimize();
+$("bar").onsubmit = attempt(async (e) => { e.preventDefault(); $("url").blur(); await go($("url").value); });
+$("url").onfocus = () => { $("url").value = app.url; $("url").select(); };
+$("url").onblur = () => { $("url").value = sheets.short(app.url); };
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (document.activeElement === $("url")) $("url").blur();
+  else if (sheet && app.loaded) hide();
+  else toggle(false);
+});
+addEventListener("mousedown", (e) => {
+  const onScrollbar = e.offsetX > e.target.clientWidth;
+  if (e.button === 0 && !onScrollbar && !e.target.closest("button, input, label")) invoke("drag");
+});
+addEventListener("contextmenu", (e) => {
+  if (e.target.matches("input")) return;
+  e.preventDefault();
+  if (e.target.closest("#phone")) toggle();
+});
+
+// --- Cambios que llegan de fuera ---------------------------------------------
+
+function restyle() {
+  const { name, tone } = mine();
+  applyLook(tone, app.prefs, app.glass);
+  $("name").textContent = name;
+  $("tag").classList.toggle("main-only", app.id === "main");
+}
+webview.listen("phones", ({ payload }) => { app.phones = payload; restyle(); layout(); });
+webview.listen("prefs", ({ payload }) => { app.prefs = { ...PREFS, ...payload }; restyle(); layout(); });
+webview.listen("glass", ({ payload }) => { app.glass = payload; restyle(); layout(); });
+system.addEventListener("change", () => { restyle(); layout(); });
+const remeasure = async () => { if (await measure()) layout({ slide: true }); };
+webview.listen("moved", remeasure);
+let ratio = devicePixelRatio;
+addEventListener("resize", () => { if (ratio !== devicePixelRatio) { ratio = devicePixelRatio; work = null; remeasure(); } });
+setInterval(() => layout(), 30000); // reloj de la barra de estado
+
+// --- Arranque ----------------------------------------------------------------
+
+paintIcons();
+const cards = mountCards(app, actions, layout);
+restyle();
+await document.fonts.load("13px Inter");
+await measure();
+if (start.record.address) await show("waiting", { host: hostOf(start.record.address), cancel: () => showAddress() });
+else await showAddress();
+// La simulación tiene que estar puesta antes de cargar la primera página.
+await layout();
+if (start.record.address) await go(start.record.address).catch(() => showAddress());
+if (start.lost.length) say(`No se pudo copiar: ${start.lost.join(", ")}`, true);
