@@ -1,7 +1,7 @@
 //! `mwat mcp`: servidor del Model Context Protocol por la entrada y la salida estándar. Lo arranca
 //! el programa de IA (Claude Code, Claude Desktop…), y pasa cada llamada a la app, que abre si hace
 //! falta. Los textos van en inglés porque los lee la IA.
-use crate::{pipe, single, Result};
+use crate::{connect, pipe, single, Result};
 use serde_json::{json, Map, Value};
 use std::{
     collections::HashMap,
@@ -304,7 +304,7 @@ fn launch() -> std::io::Result<()> {
         // El Explorador no pasaría la variable.
         Command::new(exe)
     } else {
-        let mut explorer = Command::new(PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("explorer.exe"));
+        let mut explorer = connect::explorer();
         explorer.arg(exe);
         explorer
     };

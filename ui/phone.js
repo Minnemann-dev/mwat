@@ -51,7 +51,10 @@ let covered = true; // el sitio está oculto detrás de una imagen o de una hoja
 let turning = false; // girando: no hay cristal a la vista
 let rotating = false; // desde que se pide girar hasta que termina
 let toasting = false;
-let filming = false; // el sitio se dibuja oculto y aquí se ve una copia
+let filming = null; // desde cuándo se graba y si lo pidió el usuario: el sitio se dibuja oculto y aquí se ve una copia
+let agent = null; // qué hace la IA que está usando este teléfono
+let stopped = start.stopped; // el usuario detuvo a la IA
+let lit = false; // la cápsula está a la vista por alguna de esas cosas
 
 async function measure() {
   const s = await invoke("screen");
@@ -166,7 +169,7 @@ function panes(open = app.open) {
   if (turning) return [];
   const rect = (node) => { const { x, y, width: w, height: h } = node.getBoundingClientRect(); return { x, y, w, h, r: Math.min(h / 2, node.classList.contains("card") ? 26 : 99) }; };
   const list = open ? [...document.querySelectorAll(".card")].map((c) => [c.id, rect(c)]) : [];
-  if (open || app.id !== "main") list.push(["tag", rect($("tag"))]);
+  if (open || lit || app.id !== "main") list.push(["tag", rect($("tag"))]);
   if (open || toasting) list.push(["bottom", rect($("bar"))]);
   return list;
 }
@@ -268,6 +271,54 @@ async function set(change) {
   save();
   await layout({ slide: true });
 }
+
+// --- Cápsula: la IA y la grabación -------------------------------------------
+
+/** Pone al día la cápsula: qué hace la IA, cuánto se lleva grabado y el botón que corresponda. */
+async function status() {
+  const busy = !!(stopped || agent || filming);
+  $("task").hidden = !(stopped || agent);
+  $("doing").textContent = $("doing").title = stopped ? "IA detenida" : agent?.doing ?? "";
+  $("tape").hidden = !filming;
+  if (filming) { const s = Math.floor((Date.now() - filming.since) / 1000); $("tape").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+  if (busy) $("halt").textContent = stopped ? "Reanudar" : filming?.byHand && !agent ? "Terminar" : "Detener";
+  if (busy === lit) return;
+  lit = busy;
+  $("tag").classList.toggle("lit", lit);
+  if (!lit) {
+    // El cristal se va a la vez que lo que tiene encima.
+    invoke("dissolve", { keep: panes().map(([id]) => id), ms: fade() });
+    await sleep(fade());
+    if (lit) return;
+  }
+  $("tag").classList.toggle("busy", lit);
+  $("halt").hidden = !lit;
+  await layout({ ms: fade() });
+}
+let quiet;
+webview.listen("agent", ({ payload: { doing, who } }) => {
+  clearTimeout(quiet);
+  if (doing) agent = { doing, who };
+  // Entre una acción y la siguiente, piensa: si la cápsula se fuera y volviera, no se podría pulsar.
+  else quiet = setTimeout(() => {
+    if (agent) agent.doing = agent.who;
+    status();
+    quiet = setTimeout(() => { agent = null; status(); }, 20000);
+  }, 1200);
+  status();
+});
+webview.listen("agent-stopped", ({ payload }) => { stopped = payload; agent = null; clearTimeout(quiet); status(); });
+setInterval(() => filming && status(), 500);
+$("halt").onclick = attempt(async () => {
+  if (stopped) await invoke("agent_stop", { on: false });
+  else if (agent || !filming?.byHand) await invoke("agent_stop", { on: true });
+  else await actions.record();
+});
+
+let follow = () => {}; // quién quiere saber cómo va el montaje
+const showVideo = () => show("video", {
+  save: (options) => invoke("film_export", { options }), cancel: abandon, reveal: () => invoke("film_reveal"), follow: (f) => (follow = f), close: hide,
+});
 
 // --- Pantalla del teléfono ---------------------------------------------------
 
@@ -481,7 +532,9 @@ async function capture() {
 
 // --- Acciones ----------------------------------------------------------------
 
-const zoomBy = (step) => set({ zoom: Math.min(1.5, Math.max(0.4, Math.round((app.scale + step * 0.1) * 10) / 10)) });
+/** Lo que se hace con el tamaño de uno, se hace con todos. */
+const grouped = () => app.prefs.group && app.phones.filter((p) => p.open).length > 1;
+const zoomBy = (step) => grouped() ? invoke("group_zoom", { step }) : set({ zoom: Math.min(1.5, Math.max(0.4, Math.round((app.scale + step * 0.1) * 10) / 10)) });
 const actions = {
   address: () => (sheet === "address" ? hide() : showAddress()),
   cards: () => toggle(),
@@ -496,7 +549,10 @@ const actions = {
   devtools: () => invoke("open_devtools"),
   bigger: () => zoomBy(1),
   smaller: () => zoomBy(-1),
-  fit: () => set({ zoom: "fit" }),
+  fit: () => (grouped() ? actions["fit-all"]() : set({ zoom: "fit" })),
+  align: () => invoke("group_align", { fit: false }),
+  "fit-all": () => invoke("group_align", { fit: true }),
+  "minimize-all": () => invoke("group_minimize"),
   close: () => native.close(),
   clone: () => show("clone", {
     phones: app.phones, host: app.loaded ? hostOf(app.url) : "", close: hide,
@@ -522,6 +578,20 @@ const actions = {
     layout();
   },
   permissions: () => (sheet === "permissions" ? hide() : showPermits()),
+  async record() {
+    if (filming) { await invoke("record", { on: false }); return showVideo(); }
+    if (!app.loaded) return say("Abre primero una página", true);
+    if (sheet) await hide();
+    await toggle(false);
+    await invoke("record", { on: true });
+  },
+  async connect() {
+    if (sheet === "connect") return hide();
+    await show("connect", {
+      status: await invoke("connect_status"), code: (on) => invoke("connect_code", { on }), desktop: () => invoke("connect_desktop"),
+      copy: (text) => navigator.clipboard.writeText(text), close: hide,
+    });
+  },
   open: (id) => invoke("open_phone", { id }),
   edit: (phone) => show("edit", { phone, close: hide, run: async (o) => { await invoke("edit_phone", { id: phone.id, ...o }); hide(); } }),
   remove: (phone) => show("remove", { phone, close: hide, run: async () => { await invoke("delete_phone", { id: phone.id }); hide(); } }),
@@ -567,6 +637,17 @@ const control = {
       loaded: app.loaded, secure: isSecure(app.url), nextTone: nextTone(app.phones), wide: px($("phone").offsetWidth),
     };
   },
+  /** Lo que mide el teléfono al 100 %, en píxeles de la pantalla, y a qué tamaño está. */
+  extent() {
+    const { totalW, totalH } = geometry(current(), app.view.landscape, app.view.full);
+    return { w: totalW * devicePixelRatio, h: totalH * devicePixelRatio, scale: app.scale, ratio: devicePixelRatio };
+  },
+  /** Cambia de tamaño y va al sitio que ya se le dio. */
+  async resize(zoom, close) {
+    while (rotating) await sleep(20);
+    if (close) await toggle(false);
+    await set({ zoom });
+  },
   /** Deja el sitio a la vista. Devuelve si hay una página abierta. */
   async ready() {
     while (rotating) await sleep(20);
@@ -578,7 +659,10 @@ const control = {
   locate,
   permits: readPermits,
   stamp,
-  produce,
+  produce: (options) => produce(options, (done) => {
+    follow(done);
+    if (agent && sheet !== "video") { agent.doing = `Prepara el video · ${Math.round(done * 100)} %`; status(); }
+  }),
   abandon,
   /** La página con su teléfono, a tamaño completo y reducida. */
   async portrait() {
@@ -592,12 +676,13 @@ const control = {
     return { full: png(full), small: png(small) };
   },
   /** Empieza o termina de dibujar el sitio como lo necesita una grabación. */
-  async film(on) {
+  async film(on, byHand) {
     while (rotating) await sleep(20);
     // La copia queda debajo del sitio hasta que este se oculta, y al revés: así no se ve ningún salto.
     if (on) await live.start(await invoke("freeze").catch(() => null));
-    filming = on;
+    filming = on ? { since: Date.now(), byHand } : null;
     noted = "";
+    status();
     await layout();
     if (!on) live.stop();
   },
@@ -633,8 +718,8 @@ webview.listen("phones", ({ payload }) => { app.phones = payload; restyle(); lay
 webview.listen("prefs", ({ payload }) => { app.prefs = { ...PREFS, ...payload }; restyle(); layout(); });
 webview.listen("glass", ({ payload }) => { app.glass = payload; restyle(); layout(); });
 system.addEventListener("change", () => { restyle(); layout(); });
-const remeasure = async () => { if (await measure()) layout({ slide: true }); };
-webview.listen("moved", remeasure);
+const remeasure = async (late) => { if (await measure() || late) layout({ slide: true }); };
+webview.listen("moved", ({ payload }) => remeasure(payload));
 let ratio = devicePixelRatio;
 addEventListener("resize", () => { if (ratio !== devicePixelRatio) { ratio = devicePixelRatio; work = null; remeasure(); } });
 setInterval(() => layout(), 30000); // reloj de la barra de estado
@@ -643,6 +728,7 @@ setInterval(() => layout(), 30000); // reloj de la barra de estado
 
 paintIcons();
 const cards = mountCards(app, actions, layout);
+if (stopped) status();
 const live = mountLive($("live"), () => geometry(current(), app.view.landscape, app.view.full).site);
 restyle();
 await document.fonts.load("13px Inter");

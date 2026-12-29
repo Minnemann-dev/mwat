@@ -38,6 +38,11 @@ const every = (m, step = 1 / 30) => Array.from({ length: Math.floor(m.length / s
   assert.ok(quick.length < 7, `acortada dura ${quick.length}`);
   assert.ok(real.length > 14, `real dura ${real.length}`);
 }
+{ // Sin quitar las pausas, dura lo que duró.
+  const m = edit(script([...tap(10, 200, 300), ...tap(30, 200, 320)], 1, 35), { whole: true });
+  near(m.length, 34 + 2.3, 0.1);
+  near(m.source(m.shown(20)), 20, 0.01);
+}
 { // Una pausa a propósito se respeta entera.
   const base = edit(script(tap(10, 200, 300))).length;
   near(edit(script([...tap(10, 200, 300), ...act("hold", 14, 17)])).length - base, 3.3, 0.35);

@@ -2,7 +2,7 @@
 use super::{outline, page, Call, Reply};
 use crate::{
     commands,
-    devices::DEVICES,
+    devices::DEVICES, group,
     instance::{App, Phone},
     permissions,
     store::{Record, MAIN},
@@ -117,6 +117,56 @@ pub async fn duplicate(call: &Call, a: Duplicate) -> Result<Reply> {
     let id = commands::duplicate(&phone, a.name, tone, a.session, s["wide"].as_i64().unwrap_or(400) as i32, true).await?;
     let copy = call.phone(&Some(id)).await?;
     opened(copy, a.url, a.screenshot).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Arrange {
+    layout: Option<String>,
+    window_zoom: Option<f64>,
+    group: Option<bool>,
+}
+
+pub async fn arrange(call: &Call, a: Arrange) -> Result<Reply> {
+    one_of("layout", &a.layout, &["align", "fit", "minimize", "restore"])?;
+    if a.window_zoom.is_some_and(|z| !(40.0..=150.0).contains(&z)) {
+        return Err("window_zoom must be between 40 and 150.".into());
+    }
+    if a.layout.is_none() && a.window_zoom.is_none() && a.group.is_none() {
+        return Err("Say what to do: layout, window_zoom or group.".into());
+    }
+    let mut said = vec![];
+    if let Some(on) = a.group {
+        let state = call.app.state::<App>();
+        let mut prefs = state.store.lock().unwrap().data.prefs.clone();
+        if !prefs.is_object() {
+            prefs = json!({});
+        }
+        prefs["group"] = on.into();
+        commands::save_prefs(call.app.clone(), prefs);
+        said.push(if on { "The phones now move, resize and minimize together." } else { "Each phone moves on its own again." }.to_string());
+    }
+    if let Some(z) = a.window_zoom {
+        group::zoom(&call.app, MAIN, |_| z / 100.0).await?;
+        said.push(format!("All the phones are at {z}%."));
+    }
+    match a.layout.as_deref() {
+        Some("minimize") => {
+            group::minimize(&call.app);
+            said.push("All the phones are minimized. You can keep using them.".into());
+        }
+        Some("restore") => {
+            group::restore(&call.app, None);
+            said.push("The phones are back on screen.".into());
+        }
+        Some(layout) => {
+            let open = call.app.state::<App>().open_phones();
+            let by = open.iter().find(|p| p.id == MAIN).or(open.first()).ok_or("No phone is open.")?;
+            said.push(format!("{} phone(s) side by side.", group::align(by, layout == "fit").await?));
+        }
+        None => {}
+    }
+    Ok(said.join(" ").into())
 }
 
 #[derive(Deserialize)]

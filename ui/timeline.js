@@ -94,7 +94,8 @@ function read({ events, begin, end }) {
 const reading = (text) => Math.max(1.6, text.split(/\s+/).length * 0.3 + 0.8);
 
 /** Quita los ratos muertos. Devuelve los trozos de grabación que quedan y dónde va cada cosa. */
-function cut({ beats, cues, begin, end }, realTime) {
+function cut({ beats, cues, begin, end }, realTime, whole) {
+  if (whole) beats = [{ from: begin, last: end, to: end, tool: "hold" }];
   const pieces = [], joins = [], captions = [], cameras = [];
   let out = 0, at = begin;
   const add = (to, length) => { if (length > 0.001) { pieces.push({ from: at, to, start: out, end: out + length }); out += length; } at = to; };
@@ -226,9 +227,9 @@ function shoot({ phones, beats, pages }, { cameras, shown, source }, stage, zoom
 }
 
 /** Todo el montaje. `at(o)` describe lo que se ve en el segundo `o` del video. */
-export function edit(script, { format = "tall", zoom = "auto", realTime = false } = {}) {
+export function edit(script, { format = "tall", zoom = "auto", realTime = false, whole = false } = {}) {
   const film = read(script);
-  const { pieces, joins, captions, cameras, length } = cut(film, realTime);
+  const { pieces, joins, captions, cameras, length } = cut(film, realTime, whole);
   const piece = (o) => { let lo = 0, hi = pieces.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (pieces[m].start <= o) lo = m; else hi = m - 1; } return pieces[lo]; };
   const source = (o) => { const p = piece(o); return mix(p.from, p.to, clamp((o - p.start) / (p.end - p.start))); };
   const shown = (t) => { const p = pieces.find((p) => p.to >= t && p.to > p.from); return p ? mix(p.start, p.end, clamp((t - p.from) / (p.to - p.from))) : length; };

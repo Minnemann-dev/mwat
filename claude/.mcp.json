@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mwat": {
+      "command": "${LOCALAPPDATA}/MWAT/mwat.exe",
+      "args": [
+        "mcp",
+        "--no-skills"
+      ]
+    }
+  }
+}

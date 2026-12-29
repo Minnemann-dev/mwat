@@ -1,6 +1,6 @@
 [package]
 name = "mwat"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Mobile Web App Tester: tu web en un teléfono, sobre el escritorio"
 license = "MIT"
@@ -21,6 +21,8 @@ url = "2"
 rfd = { version = "0.18", default-features = false }
 uuid = { version = "1", features = ["v4"] }
 png = "0.18"
+# Para la extensión de Claude Desktop, que es un ZIP. Ya la usaba `png`.
+crc32fast = "1"
 # El mismo que usa Tauri: tuberías con nombre y esperas para el control por IA.
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 

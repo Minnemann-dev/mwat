@@ -1,0 +1,16 @@
+{
+  "name": "mwat",
+  "owner": {
+    "name": "Minnemann-dev"
+  },
+  "metadata": {
+    "description": "MWAT, the Mobile Web App Tester, for Claude."
+  },
+  "plugins": [
+    {
+      "name": "mwat",
+      "source": "./claude",
+      "description": "Test websites on a simulated phone and record demo videos."
+    }
+  ]
+}

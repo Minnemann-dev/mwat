@@ -39,6 +39,8 @@ use tokio::{
 pub struct Control {
     /// El usuario pulsó Detener: no se atiende nada más hasta que pulse Reanudar.
     stopped: watch::Sender<bool>,
+    /// Cómo se llama el programa que la usa ahora.
+    client: Mutex<String>,
     film: Mutex<Option<Arc<film::Film>>>,
 }
 
@@ -218,13 +220,13 @@ const AWAKE: Duration = Duration::from_secs(90);
 
 impl Phone {
     fn busy(self: &Arc<Self>, doing: &str) -> Busy {
-        self.emit("agent", json!({"doing": doing}));
+        self.emit("agent", json!({"doing": doing, "who": *self.state().control.client.lock().unwrap()}));
         Busy(self.clone())
     }
 
     /// Mientras la IA trabaja, el sitio y la interfaz se creen a la vista y con el teclado, aunque
     /// los tape otra ventana: si no, el navegador dejaría de dibujarlos.
-    async fn wake(self: &Arc<Self>) {
+    pub async fn wake(self: &Arc<Self>) {
         let turn = self.agent.works.fetch_add(1, SeqCst) + 1;
         self.watched(true).await;
         let phone = self.clone();
@@ -409,6 +411,17 @@ struct Request {
     args: Value,
     #[serde(default)]
     folder: PathBuf,
+    #[serde(default)]
+    client: String,
+}
+
+/// Cómo llamar a quien usa la app: por su nombre, salvo que sea alguno de los de Claude.
+fn friendly(client: &str) -> String {
+    match client {
+        "" => "Una IA".into(),
+        c if c.to_lowercase().contains("claude") => "Claude".into(),
+        c => c.chars().take(24).collect(),
+    }
 }
 
 /// Empieza a atender a los programas de IA.
@@ -455,6 +468,7 @@ async fn run(app: AppHandle, line: String, news: mpsc::UnboundedSender<Value>) -
     let mut stopped = control.stopped.subscribe();
     let work = async {
         let request: Request = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        *control.client.lock().unwrap() = friendly(&request.client);
         let call = Call { app: app.clone(), folder: request.folder, news };
         dispatch(&call, &request.tool, request.args).await
     };
@@ -500,6 +514,7 @@ tools! {
     "phones" => phones::list(Nothing),
     "open_phone" => phones::open(Open),
     "clone_phone" => phones::duplicate(Duplicate),
+    "arrange_phones" => phones::arrange(Arrange),
     "close_phone" => phones::close(Close),
     "delete_phone" => phones::delete(Delete),
     "configure" => phones::configure(Configure),

@@ -2,11 +2,11 @@
 //! `capabilities/`.
 use crate::{
     address,
-    agent::film::Film,
-    cdp,
+    agent::film::{self, Film},
+    cdp, connect,
     devices::{self, Os, DEVICES},
     dialogs::{self, Reply},
-    glass,
+    glass, group,
     inspector::{self, Change, Entry},
     instance::{broadcast, clip_site, complain, empty_trash, moved, open, title, App, Me, Phone},
     keys, permissions,
@@ -57,7 +57,7 @@ pub async fn boot(me: Me) -> Result<Value> {
     let watching = me.watching.lock().unwrap().as_ref().map(|(path, _)| path.display().to_string());
     Ok(json!({
         "id": me.id, "record": me.record(), "phones": state.list(), "prefs": prefs,
-        "devices": DEVICES, "glass": glass::enabled(), "lost": lost, "watching": watching,
+        "devices": DEVICES, "glass": glass::enabled(), "lost": lost, "watching": watching, "stopped": state.control.is_stopped(),
     }))
 }
 
@@ -113,12 +113,38 @@ pub fn dissolve(me: Me, keep: Vec<String>, ms: u32) -> Result<()> {
 #[tauri::command]
 pub fn drag(me: Me) -> Result<()> {
     let hwnd = me.window()?.hwnd().map_err(text)?;
-    let phone = me.clone();
-    me.place.drag(hwnd, move |home| {
-        phone.edit(|r| r.center = Some(home));
-        phone.emit("moved", ());
+    let state = me.state();
+    let others: Vec<_> = if state.grouped() { state.open_phones().into_iter().filter(|p| p.id != me.id).collect() } else { vec![] };
+    let (others, windows): (Vec<_>, Vec<_>) = others.into_iter().filter_map(|p| {
+        let window = p.window().ok().filter(|w| !w.is_minimized().unwrap_or(false))?;
+        let at = (window.hwnd().ok()?, p.place.clone());
+        Some((p, at))
+    }).unzip();
+    let phones: Vec<_> = std::iter::once(me.clone()).chain(others).collect();
+    me.place.drag(hwnd, windows, move |homes| {
+        for (phone, home) in phones.iter().zip(homes) {
+            phone.edit(|r| r.center = Some(home));
+            phone.emit("moved", false);
+        }
     });
     Ok(())
+}
+
+/// Pone en fila los teléfonos abiertos. Con `fit`, tan grandes como quepan.
+#[tauri::command]
+pub async fn group_align(me: Me, fit: bool) -> Result<()> {
+    group::align(&me, fit).await.map(drop)
+}
+
+/// Agranda o achica a la vez todos los teléfonos, en pasos de 10 %.
+#[tauri::command]
+pub async fn group_zoom(me: Me, step: f64) -> Result<()> {
+    group::zoom(&me.app, &me.id, |z| ((z + step * 0.1) * 10.0).round() / 10.0).await
+}
+
+#[tauri::command]
+pub async fn group_minimize(app: AppHandle) {
+    group::minimize(&app);
 }
 
 /// Da el teclado al sitio o a la interfaz.
@@ -260,6 +286,70 @@ pub async fn film_write(me: Me, request: Request<'_>) -> Result<()> {
 #[tauri::command]
 pub fn film_progress(me: Me, done: f64) -> Result<()> {
     film(&me)?.progress.send_replace(done);
+    Ok(())
+}
+
+/// Monta la última grabación a gusto del usuario y la guarda en su carpeta de videos.
+#[tauri::command]
+pub async fn film_export(me: Me, options: Value) -> Result<()> {
+    let film = film(&me)?;
+    let file = film::destination(&me).await?;
+    film::produce(&film, &me, file, options, |_| {}).await.map(drop)
+}
+
+/// Muestra en su carpeta el último video guardado.
+#[tauri::command]
+pub fn film_reveal(me: Me) -> Result<()> {
+    if let Some(file) = film(&me)?.saved.lock().unwrap().as_deref() {
+        connect::show(file);
+    }
+    Ok(())
+}
+
+/// El usuario empieza o termina de grabar lo que hace con sus manos.
+#[tauri::command]
+pub async fn record(me: Me, on: bool) -> Result<()> {
+    if !on {
+        film::cut(&me.app).await;
+        return Ok(());
+    }
+    if me.state().control.film().is_some_and(|f| f.rolling()) {
+        return Err("Ya hay una grabación en curso".into());
+    }
+    me.wake().await;
+    film::roll(&me.app, &[me.clone()], true).await.map(drop).map_err(|_| "No se pudo grabar esta página. Recárgala y prueba otra vez.".into())
+}
+
+// --- Programas de IA ---------------------------------------------------------
+
+/// Detiene a la IA hasta que el usuario la deje seguir. Lo que estuviera grabando se conserva.
+#[tauri::command]
+pub async fn agent_stop(app: AppHandle, on: bool) {
+    let control = &app.state::<App>().control;
+    control.stop(on);
+    let _ = app.emit("agent-stopped", on);
+    if on && control.film().is_some_and(|f| f.rolling() && !f.by_hand) {
+        film::cut(&app).await;
+    }
+}
+
+#[tauri::command]
+pub async fn connect_status() -> Result<Value> {
+    connect::status()
+}
+
+#[tauri::command]
+pub async fn connect_code(on: bool) -> Result<Value> {
+    tauri::async_runtime::spawn_blocking(move || connect::claude_code(on)).await.map_err(text)??;
+    connect::status()
+}
+
+/// Deja la extensión de Claude Desktop en Descargas y la muestra.
+#[tauri::command]
+pub async fn connect_desktop(app: AppHandle) -> Result<()> {
+    let folder = app.state::<App>().media("mcpb");
+    std::fs::create_dir_all(&folder).map_err(text)?;
+    connect::show(&connect::extension(&folder)?);
     Ok(())
 }
 

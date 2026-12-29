@@ -26,6 +26,7 @@
 </div>
 
 <header id="tag" class="glass capsule"><i class="dot"></i><strong id="name"></strong>
+  <span id="task" data-icon="sparkles" hidden><span id="doing" role="status"></span></span><time id="tape" hidden></time><button id="halt" type="button" hidden></button>
   <button id="minimize" class="plain round extra" data-icon="minus" title="Minimizar" aria-label="Minimizar"></button>
   <button id="close" class="plain round extra" data-do="close" data-icon="x" title="Cerrar (Ctrl+W)" aria-label="Cerrar"></button>
 </header>
@@ -67,8 +68,10 @@
   <section class="glass card extra" id="card-actions"><div class="zone actions">
     <button class="plain" data-do="rotate" data-icon="rotate-ccw-square" title="Girar (F8)">Girar</button>
     <button class="plain" data-do="capture" data-icon="camera" title="Guardar un PNG con el marco">Captura</button>
+    <button class="plain" data-do="record" data-icon="video" title="Grabar un video de lo que haces, con el teléfono y tus toques">Grabar</button>
     <button class="plain" data-do="clone" data-icon="copy-plus" title="Abrir otro teléfono (Ctrl+D)">Clonar</button>
     <button class="plain" data-do="inspector" data-icon="square-terminal" title="APIs, consola y datos (F12)">Inspector</button>
+    <button class="plain" data-do="connect" data-icon="sparkles" title="Dejar que Claude u otra IA use tus teléfonos">Claude</button>
   </div></section>
   <section class="glass card extra" id="card-perf"><div class="zone">
     <header><h2>Rendimiento</h2><button class="plain small" data-do="reload-hard" title="Recargar sin usar la caché (Ctrl+F5)">Medir sin caché</button></header>
@@ -80,6 +83,10 @@
   <section class="glass card extra" id="card-phones"><div class="zone">
     <header><h2>Teléfonos</h2><button class="plain round small" data-do="clone" data-icon="plus" title="Clonar (Ctrl+D)" aria-label="Clonar"></button></header>
     <ul id="phones"></ul>
+    <div id="together" hidden>
+      <label class="row" title="Al mover, cambiar de tamaño o minimizar uno, se hace con todos"><span>Mantener juntos</span><input id="group" class="switch" type="checkbox" role="switch"></label>
+      <div class="pick"><button type="button" data-do="align" title="Ponerlos en fila">Alinear</button><button type="button" data-do="fit-all" title="Ponerlos en fila, tan grandes como quepan">Ajustar</button><button type="button" data-do="minimize-all" title="Minimizarlos todos; al volver uno, vuelven todos">Minimizar</button></div>
+    </div>
   </div></section>
 </div>
 <script type="module" src="phone.js"></script>

@@ -45,6 +45,8 @@ fn size(jpeg: &[u8]) -> Option<(f64, f64)> {
 /// Una grabación, en curso o terminada. La última se conserva para poder montarla de otra forma.
 pub struct Film {
     pub phones: Vec<String>,
+    /// La empezó el usuario, y no la IA.
+    pub by_hand: bool,
     /// Hora desde la que se cuenta todo lo demás.
     epoch: f64,
     /// Los cuadros, uno tras otro. Windows borra el archivo al cerrarlo, aunque la app se caiga.
@@ -53,6 +55,8 @@ pub struct Film {
     /// Archivos que está escribiendo el montaje, y cuánto lleva hecho.
     output: Mutex<HashMap<String, File>>,
     pub progress: watch::Sender<f64>,
+    /// El último video que salió de ella.
+    pub saved: Mutex<Option<PathBuf>>,
 }
 
 #[derive(Default)]
@@ -66,13 +70,13 @@ struct Log {
 }
 
 impl Film {
-    fn new(phones: Vec<String>) -> std::io::Result<Self> {
+    fn new(phones: Vec<String>, by_hand: bool) -> std::io::Result<Self> {
         let path = std::env::temp_dir().join(format!("mwat-{}.film", uuid::Uuid::new_v4().simple()));
         let tape = OpenOptions::new().read(true).write(true).create_new(true)
             .share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0)
             .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
             .open(path)?;
-        Ok(Self { phones, epoch: now(), tape, log: Default::default(), output: Default::default(), progress: Default::default() })
+        Ok(Self { phones, by_hand, epoch: now(), tape, log: Default::default(), output: Default::default(), progress: Default::default(), saved: Default::default() })
     }
 
     pub fn rolling(&self) -> bool {
@@ -263,19 +267,18 @@ pub async fn cut(app: &tauri::AppHandle) -> Option<Arc<Film>> {
             phone.unfilm().await;
         }
     }
-    let _ = tauri::Emitter::emit(app, "filming", false);
     Some(film)
 }
 
 /// Empieza a grabar unos teléfonos que ya tienen una página abierta.
-pub async fn roll(app: &tauri::AppHandle, phones: &[Arc<Phone>]) -> Result<Arc<Film>> {
-    let film = Film::new(phones.iter().map(|p| p.id.clone()).collect()).map_err(|e| format!("The recording can't be saved: {e}"))?;
+pub async fn roll(app: &tauri::AppHandle, phones: &[Arc<Phone>], by_hand: bool) -> Result<Arc<Film>> {
+    let film = Film::new(phones.iter().map(|p| p.id.clone()).collect(), by_hand).map_err(|e| format!("The recording can't be saved: {e}"))?;
     let film = Arc::new(film);
     *app.state::<App>().control.film.lock().unwrap() = Some(film.clone());
     let begin = async {
         for (i, phone) in phones.iter().enumerate() {
             *phone.agent.reel.film.lock().unwrap() = Some((film.clone(), i));
-            phone.ui("mwat.film(true)").await?;
+            phone.ui(&format!("mwat.film(true, {by_hand})")).await?;
             phone.page("Page.startScreencast", json!({"format": "jpeg", "quality": 92})).await?;
         }
         for i in 0..phones.len() {
@@ -296,7 +299,6 @@ pub async fn roll(app: &tauri::AppHandle, phones: &[Arc<Phone>]) -> Result<Arc<F
         return Err(e);
     }
     film.log.lock().unwrap().begin = now() - film.epoch;
-    let _ = tauri::Emitter::emit(app, "filming", true);
     Ok(film)
 }
 
@@ -325,7 +327,7 @@ pub async fn start(call: &Call, a: Start) -> Result<Reply> {
     if phones.len() > 3 {
         return Err("Up to 3 phones fit in a video.".into());
     }
-    roll(&call.app, &phones).await?;
+    roll(&call.app, &phones, false).await?;
     let names: Vec<_> = phones.iter().map(|p| format!("\"{}\"", p.record().name)).collect();
     Ok(format!(
         "Recording {}. From now on taps, typing and scrolling happen at a pace people can follow. The time you spend thinking or reading is cut out of the video, so take as long as you need. To hold the picture, use wait with seconds. End with record_stop.",
@@ -416,11 +418,6 @@ pub async fn stop(call: &Call, a: Stop) -> Result<Reply> {
         return Err("background must be tone, light, dark or #rrggbb.".into());
     }
     let state = call.app.state::<App>();
-    // La ruta se comprueba antes de cortar: así un error no deja a medias la grabación.
-    let stamp = |phone: &Arc<Phone>| {
-        let host = tauri::Url::parse(&phone.record().address).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()));
-        host.unwrap_or("demo".into())
-    };
     let film = state.control.film().ok_or("There is no recording yet. Start with record_start.")?;
     if a.discard {
         cut(&call.app).await;
@@ -428,15 +425,44 @@ pub async fn stop(call: &Call, a: Stop) -> Result<Reply> {
         return Ok("The recording was discarded.".to_string().into());
     }
     let editor = film.phones.iter().find_map(|id| state.phone(id)).map_or_else(|| Err("Every recorded phone was closed. Open one again and call record_stop.".to_string()), Ok)?;
-    let time = editor.ui("mwat.stamp()").await?;
-    let name = format!("{}-{}.mp4", stamp(&editor), time.as_str().unwrap_or_default());
+    // La ruta se comprueba antes de cortar: así un error no deja a medias la grabación.
     let file = match &a.save {
-        Some(path) => call.output(path, &name, a.overwrite)?,
-        None => call.output(&format!("{}\\", state.media("mp4").display()), &name, false)?,
+        Some(path) => call.output(path, &name(&editor).await?, a.overwrite)?,
+        None => destination(&editor).await?,
     };
     cut(&call.app).await;
     let options = json!({"format": format, "zoom": zoom, "background": background, "gif": a.gif, "realTime": a.real_time});
-    produce(call, &film, &editor, file, options).await
+    let made = produce(&film, &editor, file, options, |done| call.progress((done * 100.0).round(), 100.0, "Rendering the video")).await;
+    let made = made.map_err(|e| format!("The video could not be made: {e}. The recording is kept: call record_stop to try again."))?;
+    let mut said: Vec<_> = made.files.iter().map(|(file, size)| {
+        let shape = if file.extension().is_some_and(|e| e == "mp4") { format!("{:.1} s, {}×{}, ", made.info["seconds"].as_f64().unwrap_or_default(), made.info["width"], made.info["height"]) } else { String::new() };
+        format!("Saved to {} ({shape}{:.1} MB)", file.display(), *size as f64 / 1e6)
+    }).collect();
+    said.push("The image shows moments of the video, with their time. Look at it to make sure the video tells what it should. Calling record_stop again makes another version of the same recording, with other options.".into());
+    let mut reply = Reply::from(said.join("\n"));
+    if let Some(sheet) = made.info["sheet"].as_str() {
+        reply.images.push(("image/jpeg", sheet.into()));
+    }
+    Ok(reply)
+}
+
+/// Nombre de un video: el sitio y la hora.
+async fn name(phone: &Phone) -> Result<String> {
+    let host = tauri::Url::parse(&phone.record().address).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()));
+    Ok(format!("{}-{}.mp4", host.unwrap_or("demo".into()), phone.ui("mwat.stamp()").await?.as_str().unwrap_or_default()))
+}
+
+/// Dónde se guarda un video si nadie dice otra cosa.
+pub async fn destination(phone: &Phone) -> Result<PathBuf> {
+    let folder = phone.state().media("mp4");
+    std::fs::create_dir_all(&folder).map_err(|e| format!("The folder {} can't be created: {e}", folder.display()))?;
+    Ok(folder.join(name(phone).await?))
+}
+
+/// Un video terminado: sus archivos con su tamaño, y lo que cuenta el estudio de él.
+pub struct Made {
+    pub files: Vec<(PathBuf, u64)>,
+    pub info: Value,
 }
 
 /// Un montaje en curso. Termine bien, mal o porque a quien lo pidió ya no le interesa, no deja restos.
@@ -460,18 +486,18 @@ impl Drop for Editing {
 }
 
 /// Monta el video y lo guarda. Se escribe aparte y se pone en su sitio al terminar.
-async fn produce(call: &Call, film: &Arc<Film>, editor: &Arc<Phone>, file: PathBuf, options: Value) -> Result<Reply> {
+pub async fn produce(film: &Arc<Film>, editor: &Arc<Phone>, file: PathBuf, options: Value, progress: impl Fn(f64)) -> Result<Made> {
     let _busy = editor.busy("Prepara el video");
     let kinds: &[&str] = if options["gif"] == true { &["mp4", "gif"] } else { &["mp4"] };
     let part = |kind: &str| file.with_extension(format!("{kind}.part"));
-    let problem = |e: std::io::Error| format!("The video can't be saved in {}: {e}", file.display());
+    let problem = |e: std::io::Error| format!("{}: {e}", file.display());
     let mut editing = Editing { film: film.clone(), editor: None, parts: kinds.iter().map(|kind| part(kind)).collect() };
     for kind in kinds {
         let new = File::create(part(kind)).map_err(problem)?;
         film.output.lock().unwrap().insert(kind.to_string(), new);
     }
     editing.editor = Some(editor.clone());
-    let mut progress = film.progress.subscribe();
+    let mut done = film.progress.subscribe();
     let result = {
         let order = format!("mwat.produce({options})");
         let work = editor.ui_for(1800, &order);
@@ -479,25 +505,20 @@ async fn produce(call: &Call, film: &Arc<Film>, editor: &Arc<Phone>, file: PathB
         loop {
             tokio::select! {
                 result = &mut work => break result,
-                _ = progress.changed() => call.progress((*progress.borrow_and_update() * 100.0).round(), 100.0, "Rendering the video"),
+                _ = done.changed() => progress(*done.borrow_and_update()),
             }
         }
     };
     editing.editor = None;
-    let made = result.map_err(|e| format!("The video could not be made: {e}. The recording is kept: call record_stop to try again."))?;
+    let info = result?;
     film.output.lock().unwrap().clear();
-    let mut said = vec![];
+    let mut files = vec![];
     for kind in kinds {
         let to = file.with_extension(kind);
         std::fs::rename(part(kind), &to).map_err(problem)?;
-        let size = std::fs::metadata(&to).map(|m| m.len() as f64 / 1e6).unwrap_or_default();
-        let shape = if *kind == "mp4" { format!("{:.1} s, {}×{}, ", made["seconds"].as_f64().unwrap_or_default(), made["width"], made["height"]) } else { String::new() };
-        said.push(format!("Saved to {} ({shape}{size:.1} MB)", to.display()));
+        let size = std::fs::metadata(&to).map(|m| m.len()).unwrap_or_default();
+        files.push((to, size));
     }
-    said.push("The image shows moments of the video, with their time. Look at it to make sure the video tells what it should. Calling record_stop again makes another version of the same recording, with other options.".into());
-    let mut reply = Reply::from(said.join("\n"));
-    if let Some(sheet) = made["sheet"].as_str() {
-        reply.images.push(("image/jpeg", sheet.into()));
-    }
-    Ok(reply)
+    *film.saved.lock().unwrap() = Some(files[0].0.clone());
+    Ok(Made { files, info })
 }

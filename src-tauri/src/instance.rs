@@ -9,6 +9,7 @@ use crate::{
     perf::Perf,
     permissions,
     place::Place,
+    group,
     session::{self, Session},
     shape,
     store::{self, Record, Store, MAIN},
@@ -66,6 +67,7 @@ pub struct App {
     pub store: Mutex<Store>,
     phones: Mutex<HashMap<String, Arc<Phone>>>,
     pub control: agent::Control,
+    pub hidden: Mutex<group::Hidden>,
     /// Carpeta de datos.
     pub home: PathBuf,
     /// Mientras se escriben los cambios en disco.
@@ -169,18 +171,21 @@ impl App {
     pub fn new(app: &AppHandle) -> Self {
         let folder = std::env::var_os("MWAT_HOME").map(PathBuf::from);
         let home = folder.clone().or_else(|| app.path().app_local_data_dir().ok()).unwrap_or_default();
-        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), control: Default::default(), writing: Default::default(), home, folder }
+        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), control: Default::default(), hidden: Default::default(), writing: Default::default(), home, folder }
     }
 
     /// Dónde se guardan los videos si no se dice otra cosa.
     pub fn media(&self, kind: &str) -> PathBuf {
-        let video = matches!(kind, "mp4" | "gif");
         let own = self.folder.is_none().then(|| {
             let phones = self.phones.lock().unwrap();
             let paths = phones.values().next()?.app.path();
-            if video { paths.video_dir() } else { paths.picture_dir() }.ok()
+            match kind {
+                "mp4" | "gif" => paths.video_dir().map(|v| v.join("MWAT")),
+                "mcpb" => paths.download_dir(),
+                _ => paths.picture_dir().map(|v| v.join("MWAT")),
+            }.ok()
         });
-        own.flatten().map_or_else(|| self.home.join(if video { "videos" } else { "pictures" }), |v| v.join("MWAT"))
+        own.flatten().unwrap_or_else(|| self.home.join("files"))
     }
 
     /// Dónde se guardan las cookies sin caducidad de un teléfono.
@@ -191,6 +196,15 @@ impl App {
     /// Centros de los teléfonos abiertos.
     pub fn homes(&self) -> Vec<(i32, i32)> {
         self.phones.lock().unwrap().values().filter_map(|p| p.place.home()).collect()
+    }
+
+    pub fn open_phones(&self) -> Vec<Arc<Phone>> {
+        self.phones.lock().unwrap().values().cloned().collect()
+    }
+
+    /// El usuario quiere que los teléfonos se muevan juntos.
+    pub fn grouped(&self) -> bool {
+        self.store.lock().unwrap().data.prefs["group"] == true
     }
 
     pub fn phone(&self, id: &str) -> Option<Arc<Phone>> {
@@ -616,6 +630,7 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>, quiet: boo
             moved(&handle, &label);
             moved(&handle, &format!("site-{}", phone.id));
         }
+        WindowEvent::Resized(_) => group::noticed(&phone),
         WindowEvent::Destroyed => {
             glass::forget(HWND(hwnd as _));
             dialogs::forget(&phone.id);

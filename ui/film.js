@@ -33,14 +33,15 @@ export async function skin(d, g, scale, options) {
 let editing = null; // cómo interrumpir el montaje en curso
 export const abandon = () => editing?.("se canceló");
 
-/** Monta la última grabación y escribe sus archivos. Devuelve sus medidas y una hoja con sus momentos. */
-export async function produce(options) {
+/** Monta la última grabación y escribe sus archivos. Devuelve sus medidas y una hoja con sus momentos.
+ *  `report` se entera de cuánto lleva, de 0 a 1. */
+export async function produce(options, report) {
   if (editing) throw "ya se está preparando un video";
   const worker = new Worker("studio.js", { type: "module" });
   const work = {
     frame: ({ n }) => invoke("film_frame", { n }),
     write: ({ name, data }) => invoke("film_write", data, { headers: { "x-file": name } }),
-    progress: ({ done }) => invoke("film_progress", { done }),
+    progress: ({ done }) => { report(done); return invoke("film_progress", { done }); },
     async skin({ look: { device, landscape, full, dark, host }, scale }) {
       return createImageBitmap(await skin(device, geometry(device, landscape, full), scale, { landscape, full, dark, host }));
     },

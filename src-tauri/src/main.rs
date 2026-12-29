@@ -4,9 +4,11 @@ mod address;
 mod agent;
 mod cdp;
 mod commands;
+mod connect;
 mod devices;
 mod dialogs;
 mod glass;
+mod group;
 mod inspector;
 mod instance;
 mod keys;
@@ -83,6 +85,9 @@ fn main() {
             commands::arrange,
             commands::dissolve,
             commands::drag,
+            commands::group_align,
+            commands::group_zoom,
+            commands::group_minimize,
             commands::focus,
             commands::density,
             commands::live,
@@ -93,6 +98,13 @@ fn main() {
             commands::film_frame,
             commands::film_write,
             commands::film_progress,
+            commands::film_export,
+            commands::film_reveal,
+            commands::record,
+            commands::agent_stop,
+            commands::connect_status,
+            commands::connect_code,
+            commands::connect_desktop,
             commands::answer_dialog,
             commands::permissions,
             commands::set_permission,

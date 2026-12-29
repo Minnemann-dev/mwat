@@ -100,6 +100,69 @@ export function remove({ phone, close, run }) {
   };
 }
 
+const flip = (label, on, change) => el("label", { className: "row option" }, el("span", {}, label), el("input", { type: "checkbox", className: "switch", role: "switch", checked: on, onchange: (e) => change(e.target.checked) }));
+
+/** Elegir cómo queda lo que se acaba de grabar, y guardarlo. */
+export function video({ save, cancel, reveal, follow, close }) {
+  const options = { format: "tall", background: "tone", zoom: "auto", gif: false, whole: false };
+  const problem = alarm(), bar = el("progress", { max: 1 });
+  const saved = el("div", { className: "working", hidden: true }, el("p", {}, "Guardado en la carpeta MWAT de tus videos."), el("button", { type: "button", onclick: reveal }, icon("folder-open"), "Mostrar en la carpeta"));
+  const working = el("div", { className: "working", hidden: true }, el("p", {}, "Preparando el video…"), bar, el("button", { type: "button", onclick: cancel }, "Cancelar"));
+  const submit = el("button", { className: "main" }, "Guardar video");
+  follow((done) => (bar.value = done));
+  let left = false; // canceló: no es un fallo
+  working.lastChild.onclick = () => { left = true; cancel(); };
+  const fields = el("fieldset", {},
+    pick("Formato", { tall: "Vertical", wide: "Horizontal" }, options.format, (v) => (options.format = v)),
+    pick("Fondo", { tone: "Con color", light: "Claro", dark: "Oscuro" }, options.background, (v) => (options.background = v)),
+    flip("Acercarse a cada toque", true, (on) => (options.zoom = on ? "auto" : "none")),
+    flip("Quitar las pausas", true, (on) => (options.whole = !on)),
+    flip("Guardar también un GIF", false, (on) => (options.gif = on)));
+  const form = el("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    left = false;
+    problem.set();
+    bar.value = 0;
+    fields.disabled = submit.hidden = saved.hidden = !(working.hidden = false);
+    try { await save(options); saved.hidden = false; submit.textContent = "Guardar otra versión"; }
+    catch (e) { if (!left) problem.set(`No se pudo guardar el video: ${e}`); }
+    fields.disabled = submit.hidden = !(working.hidden = true);
+  } }, fields, saved, problem.node, working, submit);
+  return { focus: () => submit.focus(), nodes: [header("Tu video", close), form] };
+}
+
+/** Dejar que un programa de IA use los teléfonos. */
+export function connect({ status, code, desktop, copy, close }) {
+  const problem = alarm();
+  const attempt = (button, work) => async () => {
+    button.disabled = true;
+    problem.set();
+    try { await work(); } catch (e) { problem.set(String(e)); }
+    button.disabled = false;
+  };
+  const act = (text, work) => { const b = el("button", { type: "button" }, text); b.onclick = attempt(b, () => work(b)); return b; };
+  const copier = (label, text) => act(label, async (b) => { await copy(text); b.textContent = "Copiado"; setTimeout(() => (b.textContent = label), 2000); });
+
+  const claude = el("section", { className: "offer" });
+  const draw = ({ code: state, command }, fresh) => {
+    const on = state === "connected";
+    claude.replaceChildren(el("b", {}, (on || state === "plugin") && icon("check"), "Claude Code"), ...{
+      plugin: [el("span"), el("p", {}, "Conectado con su plugin.")],
+      connected: [act("Desconectar", async () => draw(await code(false))), el("p", {}, fresh ? "Listo. Abre una sesión nueva y pídele, por ejemplo: «prueba el registro en localhost:3000 y graba una demo»." : "Conectado. Pídele, por ejemplo: «prueba el registro en localhost:3000».")],
+      ready: [act("Conectar", async () => draw(await code(true), true)), el("p", {}, "En la terminal, en VS Code y en la pestaña Code de Claude.")],
+      missing: [copier("Copiar comando", command), el("p", {}, "No lo encuentro en este equipo. Si lo tienes en otro sitio, pega el comando en su terminal.")],
+    }[state]);
+  };
+  draw(status);
+  const steps = el("p", {}, "Una extensión para el chat de la app de escritorio.");
+  const app = el("section", { className: "offer" }, el("b", {}, "Claude Desktop"), act("Crear extensión", async () => {
+    await desktop();
+    steps.replaceWith(el("ol", {}, el("li", {}, "Abre Claude y arrastra a su ventana MWAT.mcpb, que está en Descargas."), el("li", {}, "Pulsa Instalar.")));
+  }), steps);
+  const other = el("section", { className: "offer" }, el("b", {}, "Otra IA"), copier("Copiar configuración", status.config), el("p", {}, "Para Cursor, VS Code y cualquier otra que use MCP."));
+  return { nodes: [header("Conectar con Claude", close), el("p", {}, "Podrá abrir páginas, tocar, escribir, sacar capturas y grabar demos en tus teléfonos. Verás lo que hace y podrás detenerla cuando quieras."), problem.node, claude, status.desktop && app, other] };
+}
+
 /** Icono, nombre y cómo se pide cada permiso. */
 export const PERMISSIONS = {
   location: ["map-pin", "Ubicación", "quiere usar tu ubicación"],
