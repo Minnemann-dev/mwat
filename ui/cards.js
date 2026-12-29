@@ -1,14 +1,11 @@
 // Las tarjetas alrededor del teléfono.
 import { el, icon, PREFS, swatches } from "./look.js";
+import { time, weight } from "./format.js";
 import { short, toneDot } from "./sheets.js";
 
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-
-const number = (n, digits) => n.toLocaleString("es", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-export const time = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${number(ms / 1000, 1)} s`);
-export const weight = (n) => (n < 1000 ? `${Math.round(n)} B` : n < 1e6 ? `${number(n / 1000, 0)} kB` : `${number(n / 1e6, 1)} MB`);
 
 /** Grupo de botones con una sola opción elegida. */
 function picker(id, choose) {

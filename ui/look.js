@@ -39,9 +39,8 @@ export const isDark = (prefs) => (prefs.theme === "auto" ? system.matches : pref
 export function applyLook(tone, prefs, glass) {
   const root = setTone(document.documentElement, tone);
   root.dataset.theme = isDark(prefs) ? "dark" : "light";
-  // Sin cristal detrás, cualquier transparencia dejaría ver el escritorio sin desenfocar.
   root.classList.toggle("solid", !glass);
-  root.style.setProperty("--clear", glass ? prefs.clear : 0);
+  root.style.setProperty("--clear", prefs.clear);
 }
 
 export function el(tag, props = {}, ...children) {

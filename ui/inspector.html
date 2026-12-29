@@ -7,41 +7,48 @@
 <link rel="stylesheet" href="inspector.css">
 </head>
 <body>
-<header>
-  <div role="tablist">
+<header data-tauri-drag-region>
+  <strong id="name" data-tauri-drag-region></strong>
+  <div class="pick" role="tablist" aria-label="Secciones">
     <button role="tab" data-tab="net" aria-selected="true">APIs</button>
-    <button role="tab" data-tab="console" aria-selected="false">Consola <b id="errors" hidden></b></button>
-    <button role="tab" data-tab="storage" aria-selected="false">Storage</button>
+    <button role="tab" data-tab="console" aria-selected="false">Consola<b id="errors" hidden></b></button>
+    <button role="tab" data-tab="storage" aria-selected="false">Datos</button>
   </div>
-  <button id="devtools" title="Abre las DevTools de Chromium: elementos, CSS, rendimiento…">Elementos y más ↗</button>
-  <label><input type="checkbox" id="preserve"> Conservar al navegar</label>
-  <label><input type="checkbox" id="pin"> Siempre visible</label>
-  <button id="clear">Limpiar</button>
+  <button id="devtools" data-icon="external-link" title="Abre las DevTools de Chromium: elementos, CSS, fuentes… (Ctrl+Mayús+I)">Elementos y CSS</button>
+  <span class="space" data-tauri-drag-region></span>
+  <label title="No borrar la lista al abrir otra página"><span>Conservar</span><input id="preserve" class="switch" type="checkbox" role="switch"></label>
+  <button id="clear" class="plain round" data-icon="trash-2" title="Limpiar" aria-label="Limpiar"></button>
+  <button id="pin" class="plain round" data-icon="pin" title="Siempre encima" aria-label="Siempre encima" aria-pressed="false"></button>
+  <hr>
+  <button id="minimize" class="plain round" data-icon="minus" title="Minimizar" aria-label="Minimizar"></button>
+  <button id="maximize" class="plain round" data-icon="square" title="Maximizar" aria-label="Maximizar"></button>
+  <button id="close" class="plain round" data-icon="x" title="Cerrar (Ctrl+W)" aria-label="Cerrar"></button>
 </header>
-<section id="net">
-  <div class="bar">
-    <input id="search" type="search" placeholder="Filtrar por URL, método o estado" aria-label="Filtrar">
-    <select id="kind" aria-label="Tipo"><option value="api">Fetch / XHR</option><option value="all">Todo</option><option value="Document">Documentos</option><option value="Script">Scripts</option><option value="Stylesheet">CSS</option><option value="Image">Imágenes</option><option value="error">Con error</option></select>
-    <span id="count"></span>
-  </div>
-  <div class="split">
-    <div id="list"><table><thead><tr><th>Estado</th><th>Método</th><th>URL</th><th>Tipo</th><th>Tamaño</th><th>Tiempo</th></tr></thead><tbody id="rows"></tbody></table>
-      <p id="empty" class="empty">Aún no hay peticiones. Aparecerán aquí cuando el sitio llame a una API.</p></div>
-    <article id="detail" hidden>
-      <div class="bar"><div role="tablist" id="parts"><button role="tab" data-part="response">Respuesta</button><button role="tab" data-part="payload">Payload</button><button role="tab" data-part="headers">Cabeceras</button></div>
-        <button id="curl">Copiar cURL</button><button id="copy">Copiar</button><button id="close" aria-label="Cerrar detalle">✕</button></div>
-      <p id="target"></p><div id="part"></div>
-    </article>
-  </div>
-</section>
-<section id="console" hidden>
-  <div id="log"></div>
-  <form id="run"><span>›</span><input id="code" spellcheck="false" autocomplete="off" placeholder="Ejecutar JavaScript en la página" aria-label="JavaScript"></form>
-</section>
-<section id="storage" hidden>
-  <div class="bar"><button id="refresh">Actualizar</button><span id="origin"></span></div>
-  <div id="stores"></div>
-</section>
+<main>
+  <section id="net">
+    <div class="tools">
+      <div class="search" data-icon="search"><input id="search" type="search" placeholder="Filtrar por URL, método o estado" aria-label="Filtrar" spellcheck="false"></div>
+      <select id="kind" aria-label="Tipo"><option value="api">Solo APIs</option><option value="error">Con error</option><option value="all">Todo</option><option value="Document">HTML</option><option value="Script">JavaScript</option><option value="Stylesheet">CSS</option><option value="Image">Imágenes</option></select>
+      <span id="count"></span>
+    </div>
+    <div class="split">
+      <div id="list" tabindex="0" aria-label="Peticiones"><table><thead><tr><th>Estado</th><th>Método</th><th>URL</th><th>Tipo</th><th>Tamaño</th><th>Tiempo</th></tr></thead><tbody id="rows"></tbody></table>
+        <p id="empty" class="empty"></p></div>
+      <article id="detail" hidden>
+        <div class="tools"><div class="pick" id="parts" role="tablist" aria-label="Detalle"><button role="tab" data-part="response">Respuesta</button><button role="tab" data-part="payload">Enviado</button><button role="tab" data-part="headers">Cabeceras</button></div>
+          <span class="space"></span><button id="copy" title="Copiar lo que se ve abajo">Copiar</button><button id="curl" title="Copiar la petición como comando cURL">cURL</button><button id="leave" class="plain round" data-icon="x" title="Cerrar el detalle (Esc)" aria-label="Cerrar el detalle"></button></div>
+        <p id="target"></p><div id="part"></div>
+      </article>
+    </div>
+  </section>
+  <section id="console" hidden>
+    <div id="log"></div>
+    <form id="run" data-icon="chevron-right"><input id="code" class="mono" spellcheck="false" autocomplete="off" placeholder="Ejecutar JavaScript en la página" aria-label="JavaScript"></form>
+  </section>
+  <section id="storage" hidden>
+    <div id="stores"></div>
+  </section>
+</main>
 <script type="module" src="inspector.js"></script>
 </body>
 </html>

@@ -7,14 +7,14 @@
   color-scheme: dark;
   --h: 260; --c: 0; --n: 1; --clear: .65;
   --rim: calc(.9 - .62 * var(--clear));
-  --text: calc(.97 - .23 * var(--clear));
+  --text: calc(.97 - .18 * var(--clear));
   --zone: calc(1 - (1 - var(--text)) / (1 - var(--rim)));
   --tint: oklch(.235 calc(var(--c) * .42) var(--h));
   --ink: oklch(.99 calc(var(--c) * .04) var(--h));
-  --soft: oklch(.905 calc(var(--c) * .14) var(--h));
+  --soft: oklch(.93 calc(var(--c) * .1) var(--h));
   --accent: oklch(calc(.82 + .12 * var(--n)) calc(var(--c) * .85) var(--h));
   --on-accent: oklch(.21 calc(var(--c) * .35) var(--h));
-  --fill: rgb(255 255 255 / .1); --fill-over: rgb(255 255 255 / .18); --line: rgb(255 255 255 / .13);
+  --fill: rgb(255 255 255 / .085); --fill-over: rgb(255 255 255 / .14); --line: rgb(255 255 255 / .13);
   --shine: rgb(255 255 255 / .6); --shade: rgb(255 255 255 / .1);
   --good: oklch(.8 .17 150); --warn: oklch(.85 .15 85); --bad: oklch(.78 .14 25);
   --shadow: 0 6px 16px rgb(0 0 0 / .3), 0 1px 3px rgb(0 0 0 / .28);
@@ -25,14 +25,17 @@
   color-scheme: light;
   --tint: oklch(.975 calc(var(--c) * .15) var(--h));
   --ink: oklch(.2 calc(var(--c) * .25) var(--h));
-  --soft: oklch(.36 calc(var(--c) * .4) var(--h));
+  --soft: oklch(.33 calc(var(--c) * .4) var(--h));
   --accent: oklch(calc(.5 - .22 * var(--n)) var(--c) var(--h));
   --on-accent: #fff;
-  --fill: rgb(0 0 0 / .065); --fill-over: rgb(0 0 0 / .12); --line: rgb(0 0 0 / .1);
+  --fill: rgb(0 0 0 / .055); --fill-over: rgb(0 0 0 / .1); --line: rgb(0 0 0 / .1);
   --shine: rgb(255 255 255 / .95); --shade: rgb(255 255 255 / .3);
   --good: oklch(.46 .13 150); --warn: oklch(.47 .1 70); --bad: oklch(.48 .19 25);
   --shadow: 0 6px 16px rgb(0 0 0 / .2), 0 1px 3px rgb(0 0 0 / .18);
 }
+
+/* Sin cristal detrás, cualquier transparencia dejaría ver el escritorio sin desenfocar. */
+:root.solid { --rim: 1; --text: 1; --zone: 1; }
 
 /* Una variable se resuelve donde se declara: lo que lleva tono propio necesita la suya. */
 :root, .tone { --dot: oklch(.74 var(--c) var(--h)); }

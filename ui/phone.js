@@ -1,6 +1,6 @@
 // El teléfono: estado, posición de todo, navegación y lo que se muestra en su pantalla.
 import { cutoutSvg, frameSvg, geometry } from "./frame.js";
-import { applyLook, isDark, paintIcons, PREFS, system } from "./look.js";
+import { applyLook, el, icon, isDark, paintIcons, PREFS, system } from "./look.js";
 import { bounds, fitScale, grow, MARGIN, plan, windowSize } from "./plan.js";
 import { mountCards } from "./cards.js";
 import * as sheets from "./sheets.js";
@@ -226,8 +226,7 @@ async function toggle(open = !app.open) {
 let toastTimer;
 function say(text, bad = false) {
   const toast = $("toast");
-  toast.replaceChildren(Object.assign(document.createElement("span"), { textContent: text, title: text }));
-  toast.classList.toggle("bad", bad);
+  toast.replaceChildren(...(bad ? [icon("triangle-alert")] : []), el("span", { title: text }, text));
   toast.hidden = false;
   $("bar").style.visibility = "hidden";
   toasting = true;

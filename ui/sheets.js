@@ -8,11 +8,20 @@ function header(title, close) {
     close && el("button", { type: "button", className: "round", ariaLabel: "Cerrar", title: "Cerrar (Esc)", onclick: close }, icon("x")));
 }
 
+/** Aviso de error. El color va solo en el icono: el texto se lee sobre cualquier fondo. */
+function alarm(text) {
+  const label = el("span");
+  const node = el("p", { className: "error", role: "alert" }, icon("triangle-alert"), label);
+  const set = (text) => { label.textContent = text ?? ""; node.hidden = !text; };
+  set(text);
+  return { node, set };
+}
+
 /** Escribir una dirección o elegir una reciente. */
 export function address({ value, recent, error, close, go }) {
   const input = el("input", { value, placeholder: "3000 o ejemplo.com", spellcheck: false, autocomplete: "off", ariaLabel: "Dirección" });
   const list = el("div", { className: "recent" });
-  const problem = el("p", { className: "error", role: "alert", hidden: !error }, error ?? "");
+  const problem = alarm(error);
   let typed = false;
   let at = -1;
   const show = () => {
@@ -21,7 +30,7 @@ export function address({ value, recent, error, close, go }) {
     list.replaceChildren(...recent.filter((u) => u.toLowerCase().includes(query)).slice(0, 8)
       .map((u) => el("button", { type: "button", title: u, onclick: () => go(u) }, icon("history"), el("span", {}, short(u)))));
   };
-  input.oninput = () => { typed = true; problem.hidden = true; show(); };
+  input.oninput = () => { typed = true; problem.set(); show(); };
   input.onkeydown = (e) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!step || !list.children.length) return;
@@ -34,8 +43,8 @@ export function address({ value, recent, error, close, go }) {
   show();
   const form = el("form", { onsubmit: async (e) => {
     e.preventDefault();
-    try { await go(input.value); } catch (e) { problem.textContent = String(e); problem.hidden = false; }
-  } }, el("div", { className: "field" }, icon("globe"), input, el("button", { className: "main", ariaLabel: "Abrir" }, icon("arrow-right"))), problem);
+    try { await go(input.value); } catch (e) { problem.set(String(e)); }
+  } }, el("div", { className: "field" }, icon("globe"), input, el("button", { className: "main", ariaLabel: "Abrir" }, icon("arrow-right"))), problem.node);
   return {
     focus: () => { input.focus(); input.select(); },
     nodes: [header(close ? "Cambiar dirección" : "¿Qué web quieres probar?", close), form, list,
@@ -61,17 +70,17 @@ export function clone({ phones, host, close, run }) {
   const { input, nodes } = identity(`Clon ${n}`, tone, (t) => (tone = t));
   const choice = (value, checked, title, text) =>
     el("label", {}, el("input", { type: "radio", name: "session", value, checked }), el("b", {}, title), el("small", {}, text));
-  const problem = el("p", { className: "error", role: "alert", hidden: true });
+  const problem = alarm();
   const submit = el("button", { className: "main" }, "Abrir clon");
   const form = el("form", { onsubmit: async (e) => {
     e.preventDefault();
     submit.disabled = true;
     submit.textContent = "Abriendo…";
     try { await run({ name: input.value, tone, session: form.elements.session.value === "yes" }); }
-    catch (e) { problem.textContent = String(e); problem.hidden = false; submit.disabled = false; submit.textContent = "Abrir clon"; }
+    catch (e) { problem.set(String(e)); submit.disabled = false; submit.textContent = "Abrir clon"; }
   } }, ...nodes, el("div", { className: "choices" },
     choice("yes", true, "Con esta sesión", host ? `Copia las cookies y los datos de ${host}.` : "Copia las cookies guardadas."),
-    choice("no", false, "Desde cero", "Sin cookies ni datos, como un teléfono nuevo.")), problem, submit);
+    choice("no", false, "Desde cero", "Sin cookies ni datos, como un teléfono nuevo.")), problem.node, submit);
   return { focus: () => input.select(), nodes: [header("Clonar teléfono", close), form] };
 }
 

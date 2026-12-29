@@ -52,7 +52,7 @@ i { font-style: normal; }
 #url:focus { text-align: left; background: var(--fill); }
 #toast { justify-content: center; padding: 0 18px; font-weight: 500; z-index: 2; white-space: nowrap; }
 #toast span { overflow: hidden; text-overflow: ellipsis; }
-#toast.bad { color: var(--bad); }
+#toast .icon { margin-right: 8px; } .error .icon, #toast .icon { color: var(--bad); }
 
 /* --- Tarjetas --- */
 .column { display: flex; flex-direction: column; gap: 12px; }
@@ -148,7 +148,7 @@ i { font-style: normal; }
 .field input { flex: 1; min-height: 44px; background: none; font-size: 15px; outline: none; }
 .field button { width: 34px; min-height: 34px; padding: 0; }
 .field > .icon { opacity: .75; }
-.error { color: var(--bad) !important; font-weight: 500; }
+#sheet .error { display: flex; gap: 8px; color: var(--ink); font-weight: 500; }
 .recent { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
 .recent button { justify-content: flex-start; min-height: 40px; background: none; text-align: left; }
 .recent button:hover:not(:disabled), .recent button.on { background: var(--fill); }
