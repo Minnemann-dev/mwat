@@ -16,16 +16,11 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const fade = () => (calm.matches ? 0 : 180);
 
 const start = await invoke("boot");
-// Ajustes de la versión 1, que los guardaba en el navegador.
-const old = start.record.view ? {} : JSON.parse(localStorage.getItem("settings") ?? "{}");
 
 const app = {
   id: start.id, phones: start.phones, glass: start.glass, watching: start.watching, onTop: start.record.onTop,
-  prefs: { ...PREFS, recent: old.recent ?? [], theme: old.theme ?? PREFS.theme, ...start.prefs },
-  view: {
-    device: old.device ?? "iphone-16-pro", landscape: old.landscape ?? false, full: old.full ?? false,
-    zoom: Number(old.zoom) || "fit", custom: old.custom ?? { width: 390, height: 780, dpr: 3 }, ...start.record.view,
-  },
+  prefs: { ...PREFS, ...start.prefs },
+  view: { device: "iphone-16-pro", landscape: false, full: false, zoom: "fit", custom: { width: 390, height: 780, dpr: 3 }, ...start.record.view },
   devices: [],
   network: "online",
   url: "",
@@ -503,7 +498,8 @@ addEventListener("keydown", (e) => {
   else toggle(false);
 });
 addEventListener("mousedown", (e) => {
-  const onScrollbar = e.offsetX > e.target.clientWidth;
+  // Las piezas del marco son SVG y no tienen `clientWidth`.
+  const onScrollbar = e.target.clientWidth > 0 && e.offsetX > e.target.clientWidth;
   if (e.button === 0 && !onScrollbar && !e.target.closest("button, input, label")) invoke("drag");
 });
 addEventListener("contextmenu", (e) => {

@@ -18,7 +18,7 @@ const server = http.createServer((req, res) => {
 }).listen(0, "127.0.0.1");
 await new Promise((ok) => server.once("listening", ok));
 
-const profile = mkdtempSync(join(tmpdir(), "movilview-look-"));
+const profile = mkdtempSync(join(tmpdir(), "mwat-look-"));
 const edge = join(process.env["ProgramFiles(x86)"], "Microsoft/Edge/Application/msedge.exe");
 const url = `http://127.0.0.1:${server.address().port}/test/look.html`;
 const args = ["--headless=new", "--disable-gpu", "--no-first-run", `--user-data-dir=${profile}`, "--virtual-time-budget=20000", "--dump-dom", url];

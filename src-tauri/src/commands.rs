@@ -5,7 +5,7 @@ use crate::{
     devices::{self, Os, DEVICES},
     dialogs, glass,
     inspector::{self, Change, Entry},
-    instance::{broadcast, clip_site, complain, empty_trash, open, title, App, Me, Phone},
+    instance::{broadcast, clip_site, complain, empty_trash, moved, open, title, App, Me, Phone},
     keys,
     place::{work_area, Point},
     session,
@@ -419,10 +419,11 @@ pub async fn open_inspector(me: Me) -> Result<()> {
     if glass::enabled() {
         window.run_on_main_thread(move || glass::fill(HWND(hwnd as _))).map_err(text)?;
     }
-    window.on_window_event(move |event| {
-        if let WindowEvent::Destroyed = event {
-            glass::forget(HWND(hwnd as _));
-        }
+    let app = me.app.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) => moved(&app, &label),
+        WindowEvent::Destroyed => glass::forget(HWND(hwnd as _)),
+        _ => {}
     });
     let (phone, handle) = (me.clone(), window.clone());
     keys::listen(window.as_ref(), move |name| match name {

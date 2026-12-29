@@ -59,6 +59,8 @@ pub struct App {
     pub store: Mutex<Store>,
     phones: Mutex<HashMap<String, Arc<Phone>>>,
     home: PathBuf,
+    /// Mientras se escriben los cambios en disco.
+    writing: Mutex<()>,
     /// Carpeta de datos alternativa, para probar sin tocar la del usuario.
     folder: Option<PathBuf>,
 }
@@ -127,7 +129,7 @@ pub async fn pause(ms: u64) {
 
 /// Error que impide seguir: se muestra aunque no haya ninguna ventana.
 pub async fn complain(message: String) {
-    let dialog = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("MovilView").set_description(message);
+    let dialog = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("MWAT").set_description(message);
     let _ = tauri::async_runtime::spawn_blocking(move || dialog.show()).await;
 }
 
@@ -142,11 +144,21 @@ pub fn clip_site(site: &Webview, show: Vec<shape::Area>, cut: Vec<shape::Area>) 
     .map_err(text)
 }
 
+/// Avisa a un webview de que su ventana se movió: los menús desplegables se abren donde el
+/// navegador cree que está.
+pub fn moved(app: &AppHandle, label: &str) {
+    if let Some(webview) = app.get_webview(label) {
+        let _ = webview.with_webview(|wv| {
+            let _ = unsafe { wv.controller().NotifyParentWindowPositionChanged() };
+        });
+    }
+}
+
 impl App {
     pub fn new(app: &AppHandle) -> Self {
-        let folder = std::env::var_os("MOVILVIEW_HOME").map(PathBuf::from);
+        let folder = std::env::var_os("MWAT_HOME").map(PathBuf::from);
         let home = folder.clone().or_else(|| app.path().app_local_data_dir().ok()).unwrap_or_default();
-        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), home, folder }
+        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), writing: Default::default(), home, folder }
     }
 
     /// Dónde se guardan las cookies sin caducidad de un teléfono.
@@ -165,11 +177,15 @@ impl App {
 
     /// Escribe los cambios pendientes en disco.
     pub fn flush(&self) -> Result<()> {
+        // De a uno: con dos a la vez, el más viejo podría ser el que quede.
+        let _turn = self.writing.lock().unwrap();
         let pending = self.store.lock().unwrap().pending();
-        match pending {
-            Some((path, bytes)) => store::write(path, &bytes).map_err(|e| format!("No se pudieron guardar los cambios: {e}")),
-            None => Ok(()),
-        }
+        let Some((path, bytes)) = pending else { return Ok(()) };
+        store::write(path, &bytes).map_err(|e| {
+            // Siguen pendientes: se reintenta en la próxima vuelta.
+            self.store.lock().unwrap().edit(|_| ());
+            format!("No se pudieron guardar los cambios: {e}")
+        })
     }
 
     /// Lista que ven todos los teléfonos en su tarjeta de clones.
@@ -196,10 +212,11 @@ impl Phone {
         self.app.get_window(&format!("phone-{}", self.id)).ok_or("La ventana ya se cerró".into())
     }
 
-    /// Usa la carpeta de datos alternativa, si la hay.
+    /// Usa la carpeta de datos alternativa, si la hay. En ese caso, de prueba, la ventana no
+    /// quita el foco a lo que se esté haciendo.
     pub fn with_folder<'a>(&self, window: WebviewWindowBuilder<'a, Wry, AppHandle>) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
         match &self.state().folder {
-            Some(folder) => window.data_directory(folder.clone()),
+            Some(folder) => window.data_directory(folder.clone()).focused(std::env::var_os("MWAT_FOCUS").is_some()),
             None => window,
         }
     }
@@ -495,6 +512,10 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<
             api.prevent_close();
             phone.close();
         }
+        WindowEvent::Moved(_) => {
+            moved(&handle, &label);
+            moved(&handle, &format!("site-{}", phone.id));
+        }
         WindowEvent::Destroyed => {
             glass::forget(HWND(hwnd as _));
             dialogs::forget(&phone.id);
@@ -523,7 +544,7 @@ fn closed(app: &AppHandle, id: &str) {
 }
 
 pub fn title(record: &Record) -> String {
-    if record.id == MAIN { "MovilView".into() } else { format!("{} · MovilView", record.name) }
+    if record.id == MAIN { "MWAT".into() } else { format!("{} · MWAT", record.name) }
 }
 
 /// Borra los perfiles anotados. Lo que el navegador aún retenga queda para la próxima vez.

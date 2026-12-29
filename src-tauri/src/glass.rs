@@ -56,9 +56,9 @@ thread_local! {
 }
 
 /// Si conviene usar cristal: Windows permite desactivar los efectos de transparencia.
-/// `MOVILVIEW_SOLID` fuerza la versión opaca para probarla sin tocar los ajustes.
+/// `MWAT_SOLID` fuerza la versión opaca para probarla sin tocar los ajustes.
 pub fn enabled() -> bool {
-    std::env::var_os("MOVILVIEW_SOLID").is_none()
+    std::env::var_os("MWAT_SOLID").is_none()
         && UISettings::new().and_then(|s| s.AdvancedEffectsEnabled()).unwrap_or(false)
 }
 

@@ -9,7 +9,7 @@ use tauri::Webview;
 
 const SCRIPT: &str = include_str!("session.js");
 /// Página vacía que se sirve en el origen de destino para poder escribir sus datos.
-const BLANK: &str = "/.movilview-session";
+const BLANK: &str = "/.mwat-session";
 
 pub struct Session {
     cookies: Vec<Value>,
@@ -40,7 +40,7 @@ fn cookie(mut c: Value) -> Value {
 async fn run(site: &Webview, call: &str) -> Result<Value> {
     let tree = cdp::call(site, "Page.getFrameTree", json!({})).await?;
     let frame = &tree["frameTree"]["frame"]["id"];
-    let world = cdp::call(site, "Page.createIsolatedWorld", json!({"frameId": frame, "worldName": "movilview"})).await?;
+    let world = cdp::call(site, "Page.createIsolatedWorld", json!({"frameId": frame, "worldName": "mwat"})).await?;
     let out = cdp::call(
         site,
         "Runtime.evaluate",

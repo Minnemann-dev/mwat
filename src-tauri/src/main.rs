@@ -59,7 +59,7 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
 fn main() {
     let mut builder = tauri::Builder::default();
     // Las pruebas usan otra carpeta de datos y deben poder convivir con la app abierta.
-    if std::env::var_os("MOVILVIEW_HOME").is_none() {
+    if std::env::var_os("MWAT_HOME").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| launch(app)));
     }
     builder
@@ -101,7 +101,7 @@ fn main() {
         ])
         .setup(setup)
         .build(tauri::generate_context!())
-        .expect("no se pudo iniciar MovilView")
+        .expect("no se pudo iniciar MWAT")
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 if let Err(e) = app.state::<App>().flush() {

@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn agrupa_cambios() {
-        let dir = std::env::temp_dir().join(format!("movilview-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mwat-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (tx, rx) = channel();
         let watcher = watch(dir.clone(), move || tx.send(()).unwrap()).unwrap();
