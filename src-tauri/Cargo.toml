@@ -1,8 +1,10 @@
 [package]
-name = "movilview"
+name = "mwat"
 version = "0.2.0"
 edition = "2021"
-description = "Probador de webs móviles con marco de teléfono e inspector"
+description = "Mobile Web App Tester: tu web en un teléfono, sobre el escritorio"
+license = "MIT"
+repository = "https://github.com/Minnemann-dev/mwat"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

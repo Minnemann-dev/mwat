@@ -1,37 +1,107 @@
-# MovilView
+<img src="icon.svg" width="96" align="right" alt="">
 
-App de Windows para probar webs en vista móvil: muestra el sitio dentro del marco de un teléfono y abre un inspector en una ventana aparte. Hecha en Rust con Tauri 2 y WebView2.
+# MWAT
 
-## Uso
+**Mobile Web App Tester.** Another AI slop project that solves a nonexistent problem.
 
-Escribe una dirección. Para un proyecto local basta el puerto: `3000` abre `http://localhost:3000`.
+[Léelo en español](README.es.md)
 
-- **Dispositivo**: iPhone, Galaxy, Pixel, Redmi, iPad mini o una medida propia. Al cambiarlo, la página se recarga.
-- **Vista**: *Navegador* descuenta las barras del sistema y del navegador. *Pantalla completa* equivale a una app web instalada, con `env(safe-area-inset-*)`.
-- **Red**: 4G, 3G lento o sin conexión.
-- **Recarga automática**: elige una carpeta y la página se recarga al guardar. No hace falta si tu proyecto ya tiene hot reload.
-- **Capturar**: guarda un PNG con el marco, a la densidad del dispositivo.
-- **Inspector**: APIs (cabeceras, payload, respuesta y cURL), consola y storage. *Elementos y más* abre las DevTools completas de Chromium.
+Chrome has done this for years: press F12, click the tiny phone icon, pick a device. It is free, it is already installed, and it was built by people who get paid for it.
 
-## Límites
+MWAT is 5,000 lines of code that save you those two clicks. The phone floats on your desktop and has a nice frame. It is written in Rust, so at least the slop is mostly memory-safe.
 
-- El motor es Chromium. Simula pantalla, táctil y user agent, **pero no reproduce fallos propios de Safari/iOS**: para eso hace falta un dispositivo real.
-- La altura de las barras del navegador es aproximada; en un teléfono cambia con la versión y al desplazarse.
-- Los enlaces que abren pestañas o ventanas se cargan en la misma pantalla. Los inicios de sesión que dependen de una ventana emergente pueden fallar.
-- El panel de APIs no muestra lo que ocurre dentro de iframes de otros dominios ni de service workers. Las DevTools sí.
-- Las cookies y capturas pueden contener datos privados, y *Copiar cURL* incluye las credenciales de la petición.
+![A phone running a website, floating over the desktop, with glass cards around it for device, network, colors and performance](docs/cards.jpg)
 
-## Desarrollo
+## What it does
 
-Requiere Rust (MSVC) y Node, que solo se usa para la CLI de Tauri y el sitio de prueba.
+- **A phone and nothing else.** No window, no title bar, no toolbar. Just the phone on your desktop with your site inside. Clicks outside it reach whatever is behind.
+- **Options only when you ask.** The side button opens glass cards around the phone: device, network, size, colors. Press it again and they go away, which is their best feature.
+- **Clones.** Open the same site on several phones, each with its own session, name and color. Be the admin, the customer and the user who breaks everything, all at once.
+- **Performance at a glance.** How long until the page shows up, what the HTML, CSS, JavaScript, images and APIs took, and which API to blame.
+- **An inspector.** API calls with headers, payload, response and cURL, plus the console, cookies and storage. The full Chromium DevTools are one button away, because that problem was already solved too.
+- **Screenshots with the frame**, to convince a client that the site is finished.
+
+It comes with iPhone, Galaxy, Pixel, Redmi and iPad mini, or any size you type.
+
+![The inspector next to the phone, showing a list of API calls and a JSON response](docs/inspector.jpg)
+
+## Should you use it?
+
+| If you want to | Use |
+|---|---|
+| See how your site looks on a phone | Chrome DevTools. Really |
+| Find out why it breaks in Safari | A real iPhone. This is Chromium in an iPhone costume |
+| Be logged in with three accounts at once | Fine, MWAT |
+| Look at a phone on your screen while holding a phone | MWAT. No judgment |
+
+## Install
+
+You need Windows 11, [Rust](https://rustup.rs) with the MSVC toolchain, and [Node](https://nodejs.org), which only runs the build tool. There is no download yet: you compile it yourself, like our ancestors did.
 
 ```powershell
-cd src-tauri; cargo run          # abrir la app
-cd src-tauri; cargo test         # pruebas
-node test-site/server.mjs        # sitio de prueba en http://localhost:4599
-npx @tauri-apps/cli build        # instalador en src-tauri/target/release/bundle/nsis
+git clone https://github.com/Minnemann-dev/mwat
+cd mwat
+npx @tauri-apps/cli build    # the installer ends up in src-tauri/target/release/bundle/nsis
 ```
 
-Para añadir un teléfono, agrega una línea en `src-tauri/src/devices.rs`.
+To try it without installing, run `cargo run` inside `src-tauri`.
 
-El sitio se carga en un webview sin permisos sobre la app (`src-tauri/capabilities/ui.json`). Cada comando nuevo debe declararse también en `src-tauri/build.rs`.
+The interface is only in Spanish. Think of it as a free language course.
+
+## How to use it
+
+Type an address. For a local project the port is enough: `3000` opens `http://localhost:3000`.
+
+| To | Mouse | Keyboard |
+|---|---|---|
+| Change the address | The phone's address bar, or the button on its left side | Ctrl+L |
+| Show or hide the cards | The button on its right side, or right-click the frame | F9 |
+| Move the phone | Drag the frame | |
+| Rotate | *Girar* | F8 |
+| Reload, or skip the cache | Reload button | F5, Ctrl+F5 |
+| Go full screen, like an installed web app | *Pantalla completa* | F11 |
+| Make it bigger or smaller, or fit the screen | *Tamaño* | Ctrl with +, − or 0 |
+| Clone it | *Clonar* | Ctrl+D |
+| Open the inspector, or the full DevTools | *Inspector* | F12, Ctrl+Shift+I |
+| Close it | ✕ above the phone | Ctrl+W |
+
+**Clones** can start with your current session or from scratch. The first option copies every cookie, plus the localStorage, sessionStorage and IndexedDB of the open site. Closing a clone keeps its session; deleting it removes the session from disk.
+
+**Performance** uses LCP, the moment the main content appears, with [Google's thresholds](https://web.dev/articles/defining-core-web-vitals-thresholds): fast up to 2.5 seconds, slow from 4.
+
+## Limits
+
+This is the serious part.
+
+- The engine is Chromium. It simulates the screen, touch and user agent, **not the bugs that only exist in Safari**.
+- The height of the browser bars is an approximation. On a real phone it changes with the version and while scrolling.
+- Links that open a new tab or window load in the same phone. Logins that depend on a popup may fail.
+- The API list does not include cross-origin iframes or service workers. The full DevTools do.
+- Clones do not copy caches or service workers. If your server allows one session per account, a clone may log the original out.
+- `sessionStorage` is lost when you close a phone, as in any browser.
+- The glass needs Windows 11 with transparency effects on. Otherwise the cards are opaque. Nobody has tried Windows 10.
+- Screenshots, cookies and *cURL* commands can contain private data. Look before you paste.
+
+## Development
+
+```powershell
+cd src-tauri; cargo run          # open the app
+cd src-tauri; cargo test         # tests
+node test/plan.mjs               # layout of the phone and the cards
+node test/look.mjs               # text contrast in every color (uses Edge)
+node test-site/server.mjs        # test site on http://localhost:4599
+```
+
+To add a phone, add a line to `src-tauri/src/devices.rs`.
+
+The site runs in a webview with no permissions over the app. New commands must be declared in `src-tauri/build.rs` and `src-tauri/capabilities/`, or nothing can call them.
+
+Settings and sessions live in `%LOCALAPPDATA%\dev.mwat.app`. Set `MWAT_HOME` to use another folder and leave yours alone. `MWAT_SOLID` turns the glass off.
+
+The code comments are in Spanish as well. The course includes homework.
+
+## License
+
+[MIT](LICENSE). The Inter typeface and the Lucide icons keep their own licenses, in `ui/licenses`.
+
+iPhone, Galaxy, Pixel and the rest are trademarks of their owners, who have nothing to do with this and would probably like to keep it that way.
