@@ -54,7 +54,7 @@ let toasting = false;
 let filming = null; // desde cuándo se graba y si lo pidió el usuario: el sitio se dibuja oculto y aquí se ve una copia
 let agent = null; // qué hace la IA que está usando este teléfono
 let stopped = start.stopped; // el usuario detuvo a la IA
-let lit = false; // la cápsula está a la vista por alguna de esas cosas
+let lit = false; // la cápsula cuenta alguna de esas cosas
 
 async function measure() {
   const s = await invoke("screen");
@@ -81,9 +81,14 @@ function siteAreas(d, g, phone) {
   }
   if (filming) {
     const sharp = sharpness(d, g.site);
-    return { site: { ...area(site), w: Math.round(g.site.w * sharp), h: Math.round(g.site.h * sharp) }, clip: null, holes: [], sharp };
+    return { site: { ...area(site), w: Math.round(g.site.w * sharp), h: Math.round(g.site.h * sharp) }, clip: null, holes: [], sharp, zoom: 1 };
   }
-  return { site: area(site), clip: covered ? null : inside({ x: 0, y: 0, w: g.W, h: g.H, r: d.radius }), holes };
+  // El navegador nunca dibuja más allá del tamaño simulado: agrandada, la página saldría cortada.
+  // Por encima del 100 % se le da el doble de densidad, o lo que haga falta, y se reduce desde ahí. Tiene
+  // que ser un entero: con decimales, la página a veces cree medir un píxel de más.
+  const real = area(site);
+  const sharp = k > 1 ? Math.ceil(real.w / g.site.w) : null;
+  return { sharp, zoom: real.w / (sharp ?? devicePixelRatio) / g.site.w, site: real, clip: covered ? null : inside({ x: 0, y: 0, w: g.W, h: g.H, r: d.radius }), holes };
 }
 
 function compute() {
@@ -169,7 +174,7 @@ function panes(open = app.open) {
   if (turning) return [];
   const rect = (node) => { const { x, y, width: w, height: h } = node.getBoundingClientRect(); return { x, y, w, h, r: Math.min(h / 2, node.classList.contains("card") ? 26 : 99) }; };
   const list = open ? [...document.querySelectorAll(".card")].map((c) => [c.id, rect(c)]) : [];
-  if (open || lit || app.id !== "main") list.push(["tag", rect($("tag"))]);
+  list.push(["tag", rect($("tag"))]);
   if (open || toasting) list.push(["bottom", rect($("bar"))]);
   return list;
 }
@@ -183,7 +188,7 @@ async function pass({ ms, slide, sweep }) {
     const size = Math.hypot(p.phone.w, p.phone.h);
     show.push({ x: win.cx - size / 2, y: win.cy - size / 2, w: size, h: size, r: size / 2 }, ...sweep);
   }
-  const { sharp = null, ...areas } = siteAreas(d, g, p.phone);
+  const { sharp, zoom, ...areas } = siteAreas(d, g, p.phone);
   if (sharp !== density) {
     // Una página detenida por un aviso no contesta.
     spot = await Promise.race([invoke("scrolled").catch(() => null), sleep(400)]) ?? null;
@@ -198,13 +203,13 @@ async function pass({ ms, slide, sweep }) {
     },
   });
   // Una página colgada no contesta: no debe detener la interfaz.
-  await Promise.race([applyView(d, g, sharp ? 1 : areas.site.w / devicePixelRatio / g.site.w), sleep(1200)]);
+  await Promise.race([applyView(d, g, zoom), sleep(1200)]);
 }
 
 let applied = "";
 let resharpened = false;
 let spot = null; // hasta dónde estaba desplazada la página antes de cambiar la densidad
-let density = null; // píxeles por cada píxel CSS al grabar; sin grabar, los del monitor
+let density = null; // píxeles por cada píxel CSS al grabar o agrandar; si no, los del monitor
 async function applyView(d, g, zoom) {
   const view = {
     width: g.site.w, height: g.site.h, screenWidth: g.W, screenHeight: g.H, dpr: d.dpr, zoom,
@@ -244,8 +249,10 @@ function layout({ ms = 0, slide = false, sweep = null } = {}) {
 async function toggle(open = !app.open) {
   if (open === app.open || rotating) return;
   app.open = open;
+  const title = open ? "Cerrar las opciones (F9)" : "Mostrar las opciones (F9)";
+  $("side-cards").title = $("side-cards").ariaLabel = title;
+  $("side-cards").replaceChildren(icon(open ? "x" : "sliders-horizontal"));
   if (open) {
-    body.add("wide");
     await layout({ ms: fade(), slide: true });
     if (!app.open) return;
     body.add("open");
@@ -255,7 +262,6 @@ async function toggle(open = !app.open) {
     invoke("dissolve", { keep: panes().map(([id]) => id), ms: fade() });
     await sleep(fade());
     if (app.open) return;
-    body.remove("wide");
     await layout({ slide: true });
   }
 }
@@ -296,13 +302,6 @@ async function status() {
   if (busy) $("halt").textContent = stopped ? "Reanudar" : filming?.byHand && !agent ? "Terminar" : "Detener";
   if (busy === lit) return;
   lit = busy;
-  $("tag").classList.toggle("lit", lit);
-  if (!lit) {
-    // El cristal se va a la vez que lo que tiene encima.
-    invoke("dissolve", { keep: panes().map(([id]) => id), ms: fade() });
-    await sleep(fade());
-    if (lit) return;
-  }
   $("tag").classList.toggle("busy", lit);
   $("halt").hidden = !lit;
   await layout({ ms: fade() });
@@ -615,6 +614,36 @@ document.addEventListener("click", (e) => {
   const button = e.target.closest("[data-do]");
   if (button) actions[button.dataset.do]();
 });
+/** El nombre se cambia ahí mismo: Enter o salir lo guarda, Escape lo deja como estaba. */
+function rename() {
+  if (!$("rename").hidden) return;
+  $("rename").value = mine().name;
+  $("rename").hidden = false;
+  $("tag").classList.add("naming");
+  layout();
+  invoke("focus", { site: false }).then(() => $("rename").select());
+}
+const renamed = attempt(async (keep) => {
+  if ($("rename").hidden) return;
+  const name = $("rename").value.trim();
+  $("rename").hidden = true;
+  $("tag").classList.remove("naming");
+  if (keep && name && name !== mine().name) {
+    $("name").textContent = name;
+    await invoke("edit_phone", { id: app.id, name, tone: mine().tone }).catch((e) => { restyle(); throw e; });
+  }
+  await layout();
+});
+let grabbed; // al arrastrar el teléfono por el nombre no se quiere cambiarlo
+$("name").onmousedown = (e) => (grabbed = [e.screenX, e.screenY]);
+$("name").onclick = (e) => Math.hypot(e.screenX - grabbed[0], e.screenY - grabbed[1]) < 4 && rename();
+$("name").onkeydown = (e) => { if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); rename(); } };
+$("rename").onblur = () => renamed(true);
+$("rename").onkeydown = (e) => {
+  if (e.key !== "Enter" && e.key !== "Escape") return;
+  e.preventDefault(); e.stopPropagation();
+  renamed(e.key === "Enter");
+};
 $("minimize").onclick = () => native.minimize();
 $("bar").onsubmit = attempt(async (e) => { e.preventDefault(); $("url").blur(); await go($("url").value); });
 $("url").onfocus = () => { $("url").value = app.url; $("url").select(); };
@@ -724,7 +753,7 @@ function restyle() {
   const { name, tone } = mine();
   applyLook(tone, app.prefs, app.glass);
   $("name").textContent = name;
-  $("tag").classList.toggle("main-only", app.id === "main");
+  $("tag").classList.toggle("first", app.id === "main");
 }
 webview.listen("phones", ({ payload }) => { app.phones = payload; restyle(); layout(); });
 webview.listen("prefs", ({ payload }) => { app.prefs = { ...PREFS, ...payload }; restyle(); layout(); });

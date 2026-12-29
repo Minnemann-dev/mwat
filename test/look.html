@@ -5,7 +5,7 @@
 <pre id="out"></pre>
 <script type="module">
 // Mide el contraste del texto sobre cada superficie, pintada en un lienzo capa por capa.
-import { applyLook, TONES } from "/ui/look.js";
+import { applyLook, PREFS, TONES } from "/ui/look.js";
 const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
 const probe = document.body.appendChild(document.createElement("i"));
 const css = (value) => { probe.style.color = ""; probe.style.color = value; return getComputedStyle(probe).color; };
@@ -15,22 +15,24 @@ const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => 
 
 const alpha = (color, part) => `oklch(from var(${color}) l c h / ${part})`;
 const zone = [alpha("--tint", "var(--rim)"), alpha("--tint", "var(--zone)")];
-const dense = [alpha("--tint", "var(--text)")];
-const panel = [...dense, alpha("--sheet", ".88")];
+const dense = [alpha("--tint", "var(--text)")], sheet = [alpha("--tint", "var(--veil)")];
+const panel = [...dense, alpha("--sheet", ".95")];
 const on = (name, base, inks) => ["", "var(--fill)", "var(--fill-over)"].flatMap((o) => inks.map((ink) => [`${name}${o && ` + ${o}`}`, [...base, ...(o ? [o] : [])], ink]));
 const text = ["var(--ink)", "var(--soft)"], state = ["var(--good)", "var(--warn)", "var(--bad)"];
 const CASES = [
-  ...on("tarjeta", zone, text), ...on("cápsula y hoja", dense, text), ...on("panel del inspector", panel, [...text, ...state]),
-  ["nombres en JSON", panel, "var(--accent)"], ["icono de error", dense, "var(--bad)", 3],
+  ...on("tarjeta", zone, text), ...on("cápsula", dense, text), ...on("hoja", sheet, text), ...on("panel del inspector", panel, [...text, ...state]),
+  ["nombres en JSON", panel, "var(--accent)"], ["icono de error", sheet, "var(--bad)", 3],
   ["error en la consola", [...panel, alpha("--bad", ".1")], "var(--bad)"],
   ["botón elegido", ["var(--accent)"], "var(--on-accent)"],
   ["contador de errores", ["var(--bad)"], "var(--sheet)"],
 ];
 const tones = [...Object.keys(TONES), "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#00ffff", "#ff00ff", "#7a4a12"];
 const worst = {};
-for (const theme of ["dark", "light"]) for (const tone of tones) for (const clear of [0, 0.5, 1]) for (const glass of [true, false]) {
+for (const theme of ["dark", "light"]) for (const tone of tones) for (const clear of [0, PREFS.clear / 2, PREFS.clear, 0.6, 1]) for (const glass of [true, false]) {
   applyLook(tone, { theme, clear }, glass);
   for (const back of ["#fff", "#000", "#f00", "#0f0", "#00f"]) for (const [name, layers, ink, min = 4.5] of CASES) {
+    // Lo que va directamente sobre el cristal solo se garantiza hasta la transparencia de fábrica.
+    if (glass && clear > PREFS.clear && (layers[0] === zone[0] || layers === dense || (layers[0] === dense[0] && !layers.some((l) => l.includes("--sheet"))))) continue;
     const under = paint([back, ...layers]);
     const value = contrast(paint([ink]), under);
     const key = `${theme === "dark" ? "oscuro" : "claro"} · ${name} · ${ink.slice(6, -1)}`;

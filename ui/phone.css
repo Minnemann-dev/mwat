@@ -33,8 +33,10 @@ i { font-style: normal; }
 #side-address { right: calc(100% - var(--edge) - 1px); border-radius: 7px 0 0 7px; background: color-mix(in srgb, var(--accent) 35%, #77787c); }
 #phone:hover .side, .side:focus-visible { width: 23px; }
 #phone:hover .side .icon, .side:focus-visible .icon { opacity: 1; }
-.open #phone .side { width: 6px; }
-.open #phone .side .icon { opacity: 0; }
+/* Con las opciones abiertas, el que las cierra está siempre desplegado. */
+.open #phone #side-cards { width: 26px; border-radius: 0 9px 9px 0; }
+.open #phone #side-cards .icon { opacity: 1; width: 17px; height: 17px; }
+.open #phone #side-cards:hover { width: 29px; }
 .turning .side { opacity: 0; }
 
 /* --- Cápsulas --- */
@@ -48,9 +50,12 @@ i { font-style: normal; }
 #tag .round { margin: 0 -4px; }
 #tag #close { margin-right: -10px; }
 /* Mientras una IA trabaja o se graba, la cápsula no cambia de ancho: el botón no debe escaparse del mouse. */
-#tag.busy { width: 320px; padding-right: 5px; } #tag.busy.main-only .dot, #tag.busy.main-only #name { display: none; }
-.wide #tag.busy { width: 380px; max-width: none; padding-right: 14px; }
-#name { flex: 0 1 auto; } #tag.busy #name { max-width: 30%; }
+#tag.busy { width: 380px; max-width: none; } #tag.busy.first .dot, #tag.busy.first #name { display: none; }
+#name { flex: 0 1 auto; margin: 0 -5px; padding: 2px 5px; border-radius: 7px; cursor: text; transition: background .12s; } #tag.busy #name { max-width: 30%; }
+#name:hover { background: var(--fill-over); }
+#tag.naming { width: 270px; } #tag.naming #name { display: none; }
+#rename { flex: 1; min-width: 0; min-height: 26px; margin: 0 2px; padding: 0 7px; border-radius: 7px; font-weight: 600; background: var(--fill-over); outline: 2px solid var(--accent); }
+.turning #tag { opacity: 0; } #tag { transition: opacity .12s linear; }
 #task { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; } #task .icon { width: 15px; height: 15px; color: var(--dot); }
 #doing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tape { display: flex; align-items: center; gap: 6px; margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -70,10 +75,6 @@ i { font-style: normal; }
 .card .zone { position: relative; border-radius: 19px; padding: 11px; display: flex; flex-direction: column; gap: 9px; }
 .extra { visibility: hidden; opacity: 0; transition: opacity .18s linear, visibility 0s .18s; }
 .open .extra { visibility: visible; opacity: 1; transition: opacity .18s linear; }
-#tag .extra { display: none; }
-.wide #tag .extra { display: inline-flex; }
-#tag.main-only { visibility: hidden; opacity: 0; transition: opacity .18s linear, visibility 0s .18s; }
-:is(.open #tag.main-only, #tag.main-only.lit) { visibility: visible; opacity: 1; transition: opacity .18s linear; }
 .card header { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
 .small { min-height: 24px; font-size: 12px; border-radius: 8px; padding: 0 8px; margin: 0 -8px 0 0; }
 .small.round { width: 24px; padding: 0; } .small .icon { width: 16px; height: 16px; }
@@ -146,7 +147,7 @@ i { font-style: normal; }
 /* --- Hojas dentro de la pantalla del teléfono --- */
 #sheet {
   inset: 0; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; padding: var(--top) clamp(14px, 6%, 26px) 26px;
-  background: oklch(from var(--tint) l c h / var(--text)); backdrop-filter: blur(26px) saturate(1.7);
+  background: oklch(from var(--tint) l c h / var(--veil)); backdrop-filter: blur(26px) saturate(1.7);
   animation: appear .18s linear;
 }
 @keyframes appear { from { opacity: 0; } }

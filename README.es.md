@@ -14,8 +14,8 @@ MWAT son 12.000 líneas de código que te ahorran esos dos clics. El teléfono f
 
 ## Qué hace
 
-- **Un teléfono y nada más.** Sin ventana, sin barra de título, sin botones. Solo el teléfono sobre el escritorio con tu web dentro. Los clics de fuera llegan a lo que haya detrás.
-- **Opciones solo cuando las pides.** El botón lateral abre tarjetas de cristal alrededor: dispositivo, red, tamaño, tonos. Lo aprietas otra vez y desaparecen, que es lo mejor que hacen.
+- **Un teléfono y nada más.** Sin ventana ni barra de herramientas. Solo el teléfono sobre el escritorio con tu web dentro, y una etiqueta encima con su nombre, minimizar y cerrar. Los clics de fuera llegan a lo que haya detrás.
+- **Opciones solo cuando las pides.** El botón lateral abre tarjetas de cristal alrededor: dispositivo, red, tamaño, tonos y cuánta transparencia aguantas. Lo aprietas otra vez y desaparecen, que es lo mejor que hacen.
 - **Clones.** Abre el mismo sitio en varios teléfonos, cada uno con su sesión, su nombre y su color. Sé el admin, el cliente y el usuario que lo rompe todo, a la vez.
 - **Rendimiento de un vistazo.** Cuánto tarda en verse la página, qué tardaron el HTML, el CSS, el JavaScript, las imágenes y las APIs, y a qué API echarle la culpa.
 - **Un inspector.** Llamadas a APIs con cabeceras, payload, respuesta y cURL; consola, cookies y datos guardados. Las DevTools completas de Chromium están a un botón, porque ese problema también estaba resuelto.
@@ -98,7 +98,8 @@ Escribe una dirección. Para un proyecto local basta el puerto: `3000` abre `htt
 | Moverlos y agrandarlos como uno solo | *Mantener juntos* | |
 | Grabar un video | *Grabar*, y *Terminar* sobre el teléfono | |
 | Abrir el inspector, o las DevTools completas | *Inspector* | F12, Ctrl+Mayús+I |
-| Cerrar | ✕ sobre el teléfono | Ctrl+W |
+| Cambiarle el nombre | Clic en el nombre, sobre el teléfono | |
+| Minimizar o cerrar | − y ✕ sobre el teléfono | Ctrl+W cierra |
 
 **Los clones** pueden empezar con tu sesión actual o desde cero. Lo primero copia todas las cookies y, del sitio abierto, localStorage, sessionStorage e IndexedDB. Al cerrar un clon su sesión se conserva; al borrarlo se elimina del disco.
 
@@ -116,7 +117,7 @@ Esta es la parte seria.
 - La lista de APIs no incluye iframes de otros dominios ni service workers. Las DevTools completas sí.
 - Los clones no copian la caché ni los service workers. Si tu servidor admite una sola sesión por cuenta, el clon puede cerrar la original.
 - `sessionStorage` se pierde al cerrar un teléfono, como en cualquier navegador.
-- El cristal necesita Windows 11 con los efectos de transparencia activados. Si no, las tarjetas son opacas. Nadie lo ha probado en Windows 10.
+- El cristal necesita Windows 11 con los efectos de transparencia activados. Si no, las tarjetas son opacas. Con la transparencia muy alta, el texto puede costar de leer según lo que haya detrás. Nadie lo ha probado en Windows 10.
 - Las capturas, los videos, las cookies y los comandos *cURL* pueden contener datos privados. Mira antes de pegar.
 
 ## Desarrollo

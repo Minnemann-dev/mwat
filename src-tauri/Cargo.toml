@@ -1,6 +1,6 @@
 [package]
 name = "mwat"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "Mobile Web App Tester: tu web en un teléfono, sobre el escritorio"
 license = "MIT"

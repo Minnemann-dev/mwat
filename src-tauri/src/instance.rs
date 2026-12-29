@@ -663,7 +663,7 @@ fn closed(app: &AppHandle, id: &str) {
 }
 
 pub fn title(record: &Record) -> String {
-    if record.id == MAIN { "MWAT".into() } else { format!("{} · MWAT", record.name) }
+    if record.id == MAIN && record.name == "Principal" { "MWAT".into() } else { format!("{} · MWAT", record.name) }
 }
 
 /// Borra los perfiles anotados. Lo que el navegador aún retenga queda para la próxima vez.

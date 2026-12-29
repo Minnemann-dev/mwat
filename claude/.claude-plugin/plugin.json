@@ -1,6 +1,6 @@
 {
   "name": "mwat",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Test websites on a simulated phone and record demo videos. Needs the MWAT app for Windows.",
   "author": {
     "name": "Minnemann-dev"

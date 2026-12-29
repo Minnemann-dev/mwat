@@ -7,7 +7,7 @@ export const COLUMN = 272;
 export const SPACE = 12;
 /** Borde invisible alrededor de lo que se ve, para las sombras y para arrastrar. */
 export const MARGIN = 26;
-const GAP = 20; // entre el teléfono y las tarjetas
+const GAP = 32; // entre el teléfono y las tarjetas: deja sitio al botón que las cierra
 const TAG = 38;
 const BAR = 46;
 const NEAR = 16; // entre el teléfono y las cápsulas
@@ -64,7 +64,7 @@ export function plan({ d, landscape, scale, work, win, left, right, tag }) {
   const below = goesBelow(w, work);
   const limit = columnLimit(work, h, below);
   // Las cápsulas no pueden pisar las columnas, que a veces son más altas que el teléfono.
-  const wide = below ? work.w - 2 * EDGE : w + GAP;
+  const wide = below ? work.w - 2 * EDGE : w + 26;
   const capsule = (width, height, y) => {
     const fit = even(Math.min(width, wide));
     return { x: cx - fit / 2, y, w: fit, h: height, r: height / 2 };

@@ -35,7 +35,7 @@ export function setTone(node, tone) {
   return node;
 }
 
-export const PREFS = { theme: "auto", clear: 0.9, recent: [], group: false };
+export const PREFS = { theme: "auto", clear: 0.25, recent: [], group: false };
 export const system = matchMedia("(prefers-color-scheme: dark)");
 export const isDark = (prefs) => (prefs.theme === "auto" ? system.matches : prefs.theme === "dark");
 

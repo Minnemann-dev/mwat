@@ -14,8 +14,8 @@ MWAT is 12,000 lines of code that save you those two clicks. The phone floats on
 
 ## What it does
 
-- **A phone and nothing else.** No window, no title bar, no toolbar. Just the phone on your desktop with your site inside. Clicks outside it reach whatever is behind.
-- **Options only when you ask.** The side button opens glass cards around the phone: device, network, size, colors. Press it again and they go away, which is their best feature.
+- **A phone and nothing else.** No window, no toolbar. Just the phone on your desktop with your site inside, and a small tag above it with its name, minimize and close. Clicks outside it reach whatever is behind.
+- **Options only when you ask.** The side button opens glass cards around the phone: device, network, size, colors and how much transparency you can take. Press it again and they go away, which is their best feature.
 - **Clones.** Open the same site on several phones, each with its own session, name and color. Be the admin, the customer and the user who breaks everything, all at once.
 - **Performance at a glance.** How long until the page shows up, what the HTML, CSS, JavaScript, images and APIs took, and which API to blame.
 - **An inspector.** API calls with headers, payload, response and cURL, plus the console, cookies and storage. The full Chromium DevTools are one button away, because that problem was already solved too.
@@ -100,7 +100,8 @@ Type an address. For a local project the port is enough: `3000` opens `http://lo
 | Move and resize them as one | *Mantener juntos* | |
 | Record a video | *Grabar*, and *Terminar* above the phone | |
 | Open the inspector, or the full DevTools | *Inspector* | F12, Ctrl+Shift+I |
-| Close it | ✕ above the phone | Ctrl+W |
+| Rename it | Click the name above the phone | |
+| Minimize or close it | − and ✕ above the phone | Ctrl+W closes |
 
 **Clones** can start with your current session or from scratch. The first option copies every cookie, plus the localStorage, sessionStorage and IndexedDB of the open site. Closing a clone keeps its session; deleting it removes the session from disk.
 

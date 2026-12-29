@@ -1,15 +1,19 @@
 @font-face { font-family: Inter; src: url("fonts/inter.woff2") format("woff2"); font-weight: 100 900; }
 
 /* Cada tono es un matiz (--h) y una saturación (--c); todo lo demás se deriva de ahí.
-   --clear es la transparencia elegida, de 0 a 1. Los topes de --text mantienen el texto con
-   contraste 4,5:1 sobre cualquier fondo: test/look.mjs lo comprueba. */
+   --clear es la transparencia elegida, de 0 a 1. Hasta la de fábrica (PREFS.clear), el texto sobre
+   el cristal tiene contraste 4,5:1 con cualquier fondo: test/look.mjs lo comprueba. Más allá manda
+   el usuario, y --halo ayuda a leer. Las hojas (--veil) mantienen siempre ese contraste. */
 :root {
   color-scheme: dark;
-  --h: 260; --c: 0; --n: 1; --clear: .65;
-  --rim: calc(.9 - .62 * var(--clear));
-  --text: calc(.97 - .18 * var(--clear));
+  --h: 260; --c: 0; --n: 1; --clear: .25;
+  --rim: calc(.04 + .86 * (1 - var(--clear)) * (1 - var(--clear)) * (1 - var(--clear)));
+  --text: calc(.97 - .76 * var(--clear));
+  --veil: calc(.97 - .18 * var(--clear));
   --zone: calc(1 - (1 - var(--text)) / (1 - var(--rim)));
   --tint: oklch(.235 calc(var(--c) * .42) var(--h));
+  --glow: oklch(from var(--tint) l c h / calc(1.1 * var(--clear)));
+  --halo: 0 0 2px var(--glow), 0 0 5px var(--glow), 0 0 9px var(--glow);
   --ink: oklch(.99 calc(var(--c) * .04) var(--h));
   --soft: oklch(.93 calc(var(--c) * .1) var(--h));
   --accent: oklch(calc(.82 + .12 * var(--n)) calc(var(--c) * .85) var(--h));
@@ -24,6 +28,7 @@
 :root[data-theme="light"] {
   color-scheme: light;
   --tint: oklch(.975 calc(var(--c) * .15) var(--h));
+  --glow: oklch(from var(--tint) l c h / calc(1.1 * var(--clear)));
   --ink: oklch(.2 calc(var(--c) * .25) var(--h));
   --soft: oklch(.33 calc(var(--c) * .4) var(--h));
   --accent: oklch(calc(.5 - .22 * var(--n)) var(--c) var(--h));
@@ -35,7 +40,7 @@
 }
 
 /* Sin cristal detrás, cualquier transparencia dejaría ver el escritorio sin desenfocar. */
-:root.solid { --rim: 1; --text: 1; --zone: 1; }
+:root.solid { --rim: 1; --text: 1; --zone: 1; --veil: 1; --halo: none; }
 
 /* Una variable se resuelve donde se declara: lo que lleva tono propio necesita la suya. */
 :root, .tone { --dot: oklch(.74 var(--c) var(--h)); }
@@ -51,6 +56,11 @@ h2 { font-size: 12px; font-weight: 600; margin: 0; color: var(--soft); }
 
 /* Cristal: el desenfoque lo pone Windows detrás. Los bordes dejan pasar más que el interior. */
 .glass { background: oklch(from var(--tint) l c h / var(--rim)); box-shadow: var(--shadow); }
+.glass, .clear, :is(.glass, .clear) :is(button, input) { text-shadow: var(--halo); }
+:root:not(.solid) :is(.glass, .clear) .icon { filter: drop-shadow(0 0 2px var(--glow)); }
+/* Lo que ya tiene fondo propio no necesita ayuda. */
+:is(.glass, .clear) :is([aria-checked=true], [aria-selected=true], [aria-pressed=true], .main) { text-shadow: none; }
+:root :is([aria-checked=true], [aria-selected=true], [aria-pressed=true], .main) .icon.icon { filter: none; }
 .glass::before {
   content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
   background: linear-gradient(150deg, var(--shine), var(--shade) 32%, var(--shade) 68%, var(--shine));

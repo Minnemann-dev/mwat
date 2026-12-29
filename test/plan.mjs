@@ -15,12 +15,13 @@ const screens = { "2560×1392": [2560, 1392], "1920×1032": [1920, 1032], "1536�
 const apart = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
 for (const [name, [w, h]] of Object.entries(screens)) {
   const work = { x: 0, y: 0, w, h };
-  const win = windowSize(devices, work);
+  const all = windowSize(devices, work);
   let below = 0;
-  for (const d of devices) for (const landscape of [false, true]) for (const zoom of ["fit", 0.5]) {
+  for (const d of devices) for (const landscape of [false, true]) for (const zoom of ["fit", 0.4, 0.5, 1.5]) {
     const where = `${d.name} ${landscape ? "horizontal" : "vertical"} ${zoom} en ${name}`;
     const scale = zoom === "fit" ? fitScale(d, work) : zoom;
-    const p = plan({ d, landscape, scale, work, win, left: 800, right: 560, tag: 190 });
+    const win = zoom === "fit" ? all : windowSize(devices, work, [[d, zoom]]);
+    const p = plan({ d, landscape, scale, work, win, left: 800, right: 560, tag: zoom === 0.5 ? 380 : 190 });
     const parts = { phone: p.phone, tag: p.tag, bar: p.bar, left: p.left, right: p.right };
     below += p.below;
     for (const [a, one] of Object.entries(parts)) {
@@ -28,12 +29,12 @@ for (const [name, [w, h]] of Object.entries(screens)) {
       for (const [b, other] of Object.entries(parts)) if (a < b) assert.ok(apart(one, other), `${a} pisa ${b}: ${where}`);
     }
     if (zoom === "fit") {
-      const all = bounds(Object.values(parts));
-      assert.ok(all.w <= w && (all.h <= h || p.below), `no cabe (${Math.round(all.w)}×${Math.round(all.h)}): ${where}`);
+      const seen = bounds(Object.values(parts));
+      assert.ok(seen.w <= w && (seen.h <= h || p.below), `no cabe (${Math.round(seen.w)}×${Math.round(seen.h)}): ${where}`);
       assert.ok(p.phone.w <= w && p.phone.h <= h, `el teléfono no cabe: ${where}`);
     }
     const at = geometry(d, landscape, false).controls;
     assert.ok(at.pill.w > 150, `barra estrecha: ${where}`);
   }
-  console.log(`${name}: ventana ${win.W}×${win.H}, escala del iPhone 16 Pro ${fitScale(devices[1], work).toFixed(2)}, tarjetas debajo en ${below} casos`);
+  console.log(`${name}: ventana ${all.W}×${all.H}, escala del iPhone 16 Pro ${fitScale(devices[1], work).toFixed(2)}, tarjetas debajo en ${below} casos`);
 }
