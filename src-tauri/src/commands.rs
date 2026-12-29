@@ -3,10 +3,11 @@
 use crate::{
     address, cdp,
     devices::{self, Os, DEVICES},
-    dialogs, glass,
+    dialogs::{self, Reply},
+    glass,
     inspector::{self, Change, Entry},
     instance::{broadcast, clip_site, complain, empty_trash, moved, open, title, App, Me, Phone},
-    keys,
+    keys, permissions,
     place::{work_area, Point},
     session,
     shape::{self, Area},
@@ -21,7 +22,8 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl,
     WebviewWindowBuilder, WindowEvent,
 };
-use windows::Win32::Foundation::HWND;
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
+use windows::{core::Interface, Win32::Foundation::HWND};
 
 /// Separación entre un teléfono y el clon que se abre al lado.
 const GAP: i32 = 44;
@@ -119,10 +121,72 @@ pub fn focus(me: Me, site: bool) -> Result<()> {
     me.app.get_webview(&label).ok_or("sin visor")?.set_focus().map_err(text)
 }
 
-/// Respuesta a un `alert()`, `confirm()` o `prompt()` de la página.
+/// Respuesta a lo que pregunta la página.
 #[tauri::command]
-pub fn answer_dialog(me: Me, accept: bool, text: String) -> Result<()> {
-    dialogs::answer(&me.id, accept, &text).map_err(|e| e.to_string())
+pub fn answer_dialog(me: Me, reply: Reply) -> Result<()> {
+    dialogs::answer(&me.id, &reply).map_err(text)?;
+    me.emit("dialog", dialogs::current(&me.id));
+    Ok(())
+}
+
+// --- Permisos ----------------------------------------------------------------
+
+/// Lo decidido para el sitio abierto. Lo que no aparece, se pregunta.
+#[tauri::command]
+pub async fn permissions(me: Me) -> Result<Value> {
+    let origin = permissions::origin(&me.record().address);
+    let mut list = permissions::list(&me.site()?, &me.id).await?;
+    list.retain(|d| Some(&d.origin) == origin.as_ref());
+    Ok(json!({"origin": origin, "decisions": list}))
+}
+
+/// `state` es `ask`, `allow` o `block`.
+#[tauri::command]
+pub async fn set_permission(me: Me, kind: String, state: String) -> Result<()> {
+    let origin = permissions::origin(&me.record().address).ok_or("Abre primero una página")?;
+    permissions::set(&me.site()?, &me.id, &kind, &origin, &state).await
+}
+
+/// De dónde sale la ubicación que recibe la página.
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum Gps {
+    /// La de este equipo.
+    Real,
+    Fixed { latitude: f64, longitude: f64 },
+    /// Con permiso, pero sin señal.
+    Off,
+}
+
+#[tauri::command]
+pub async fn set_location(me: Me, gps: Gps) -> Result<()> {
+    let (method, params) = match gps {
+        Gps::Real => ("Emulation.clearGeolocationOverride", json!({})),
+        Gps::Fixed { latitude, longitude } => ("Emulation.setGeolocationOverride", json!({"latitude": latitude, "longitude": longitude, "accuracy": 10})),
+        Gps::Off => ("Emulation.setGeolocationOverride", json!({})),
+    };
+    cdp::call(&me.site()?, method, params).await?;
+    Ok(())
+}
+
+/// Densidad a la que se dibuja el sitio. Sin ella, la del monitor.
+#[tauri::command]
+pub fn density(me: Me, scale: Option<f64>) -> Result<()> {
+    let monitor = me.window()?.scale_factor().map_err(text)?;
+    me.site()?
+        .with_webview(move |wv| {
+            let set = || -> windows::core::Result<()> {
+                let c = wv.controller().cast::<ICoreWebView2Controller3>()?;
+                unsafe {
+                    c.SetShouldDetectMonitorScaleChanges(scale.is_none())?;
+                    c.SetRasterizationScale(scale.unwrap_or(monitor))
+                }
+            };
+            if let Err(e) = set() {
+                eprintln!("densidad: {e}");
+            }
+        })
+        .map_err(text)
 }
 
 // --- Sitio -------------------------------------------------------------------
@@ -339,7 +403,7 @@ fn beside((x, y): Point, width: i32, work: Area, taken: &[Point]) -> Point {
 #[tauri::command]
 pub async fn clone_phone(me: Me, name: String, tone: String, session: bool, width: i32) -> Result<()> {
     let name = clean(&name)?;
-    let import = if session { Some(session::export(&me.site()?).await?) } else { None };
+    let import = if session { Some(session::export(&me.site()?, &me.id).await?) } else { None };
     let id = uuid::Uuid::new_v4().simple().to_string();
     let state = me.state();
     let center = me.place.home().map(|home| beside(home, width, me.place.work(), &state.homes()));

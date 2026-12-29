@@ -1,5 +1,5 @@
 // Lo que se muestra dentro de la pantalla del teléfono: dirección, clonar, editar y borrar.
-import { el, icon, nextTone, setTone, swatches } from "./look.js";
+import { el, icon, nextTone, pick, setTone, swatches } from "./look.js";
 
 export const short = (url) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 
@@ -79,7 +79,7 @@ export function clone({ phones, host, close, run }) {
     try { await run({ name: input.value, tone, session: form.elements.session.value === "yes" }); }
     catch (e) { problem.set(String(e)); submit.disabled = false; submit.textContent = "Abrir clon"; }
   } }, ...nodes, el("div", { className: "choices" },
-    choice("yes", true, "Con esta sesión", host ? `Copia las cookies y los datos de ${host}.` : "Copia las cookies guardadas."),
+    choice("yes", true, "Con esta sesión", host ? `Copia las cookies, los permisos y los datos de ${host}.` : "Copia las cookies y los permisos guardados."),
     choice("no", false, "Desde cero", "Sin cookies ni datos, como un teléfono nuevo.")), problem.node, submit);
   return { focus: () => input.select(), nodes: [header("Clonar teléfono", close), form] };
 }
@@ -97,6 +97,50 @@ export function remove({ phone, close, run }) {
     focus: () => cancel.focus(),
     nodes: [header(`¿Borrar ${phone.name}?`, close), el("p", {}, "Se elimina del equipo junto con su sesión: cookies y datos guardados. No se puede deshacer."),
       el("div", { className: "buttons" }, cancel, el("button", { type: "button", className: "danger", onclick: run }, "Borrar"))],
+  };
+}
+
+/** Icono, nombre y cómo se pide cada permiso. */
+export const PERMISSIONS = {
+  location: ["map-pin", "Ubicación", "quiere usar tu ubicación"],
+  notifications: ["bell", "Notificaciones", "quiere enviarte notificaciones"],
+  camera: ["camera", "Cámara", "quiere usar la cámara"],
+  microphone: ["mic", "Micrófono", "quiere usar el micrófono"],
+  clipboard: ["clipboard", "Portapapeles", "quiere leer el portapapeles"],
+};
+
+/** Latitud y longitud como las copia un mapa: «-33.4489, -70.6693». */
+export function coordinates(text) {
+  const [, latitude, longitude] = /^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(text)?.map(Number) ?? [];
+  return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : null;
+}
+
+/** Qué puede usar el sitio abierto y de dónde sale su ubicación. */
+export function permissions({ host, secure, decisions, gps, close, decide, locate, reload }) {
+  const rows = Object.entries(PERMISSIONS).map(([kind, [image, name]]) => {
+    const now = decisions.find((d) => d.kind === kind);
+    const note = now?.brief && el("small", {}, now.allowed ? "Permitido hasta recargar" : "Bloqueado hasta recargar");
+    const value = !now || now.brief ? "ask" : now.allowed ? "allow" : "block";
+    return el("div", { className: "permit" }, icon(image), el("span", {}, name, note),
+      pick(name, { ask: "Preguntar", allow: "Permitir", block: "Bloquear" }, value, (to) => { note && note.remove(); decide(kind, to); }));
+  });
+  const at = el("input", { value: gps.at, placeholder: "Latitud, longitud", spellcheck: false, autocomplete: "off", ariaLabel: "Latitud y longitud", hidden: gps.mode !== "fixed" });
+  const hint = el("small", {}, "Pega aquí las coordenadas que copies de un mapa.");
+  const check = () => { hint.hidden = at.hidden || !!coordinates(at.value); return !hint.hidden; };
+  at.oninput = () => { if (!check()) locate({ mode: "fixed", at: at.value }); };
+  const source = pick("GPS", { real: "Real", fixed: "Simulado", off: "Sin señal" }, gps.mode, (mode) => {
+    at.hidden = mode !== "fixed";
+    if (check()) at.focus(); else locate({ mode, at: at.value });
+  });
+  check();
+  rows.splice(1, 0, el("div", { className: "permit source" }, el("span", {}, "GPS"), source, at, hint));
+  return {
+    nodes: [header(`Permisos de ${host}`, close),
+      !secure && el("p", { className: "error" }, icon("triangle-alert"), el("span", {}, "Va por http: el navegador niega ubicación, cámara y micrófono, igual que en un teléfono. Usa https o localhost.")),
+      ...rows,
+      el("div", { className: "buttons" },
+        el("button", { type: "button", onclick: () => decide() }, "Preguntar todo"),
+        el("button", { type: "button", className: "main", title: "Recarga la página para que lea los permisos de nuevo", onclick: reload }, "Recargar"))],
   };
 }
 

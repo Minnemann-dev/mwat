@@ -20,9 +20,10 @@ const start = await invoke("boot");
 const app = {
   id: start.id, phones: start.phones, glass: start.glass, watching: start.watching, onTop: start.record.onTop,
   prefs: { ...PREFS, ...start.prefs },
-  view: { device: "iphone-16-pro", landscape: false, full: false, zoom: "fit", custom: { width: 390, height: 780, dpr: 3 }, ...start.record.view },
+  view: { device: "iphone-16-pro", landscape: false, full: false, zoom: "fit", custom: { width: 390, height: 780, dpr: 3 }, gps: { mode: "real", at: "" }, ...start.record.view },
   devices: [],
   network: "online",
+  permits: [], // permisos ya decididos del sitio abierto
   url: "",
   shown: "", // dirección de la página a la vista; `url` puede ser la que se está abriendo
   loaded: false, // hay una página a la vista
@@ -311,6 +312,7 @@ async function go(address) {
 
 webview.listen("url", ({ payload }) => {
   app.url = app.shown = payload;
+  readPermits();
   if (document.activeElement !== $("url")) $("url").value = sheets.short(payload);
   if (app.loaded) return void layout();
   app.loaded = true;
@@ -332,19 +334,23 @@ webview.listen("unreachable", ({ payload: { url, reason } }) => {
   $("still").hidden = true;
   showAddress({ value: url, error: trouble(url, reason) });
 });
-/** Dibuja el alert(), confirm() o prompt() de la página, que espera detenida. */
-async function question({ kind, url, message, value }) {
+/** Dibuja lo que pregunta la página: alert(), confirm(), prompt() o un permiso. */
+async function question({ kind, url, message, value, permission }) {
   const leaving = kind === "leave";
+  const permit = sheets.PERMISSIONS[permission];
+  const always = permit && el("input", { type: "checkbox", className: "switch", role: "switch" });
   const input = kind === "prompt" && el("input", { value, ariaLabel: message });
   const answer = (accept) => {
     if (leaving && !accept) { app.url = app.shown; $("url").value = sheets.short(app.url); }
-    invoke("answer_dialog", { accept, text: input ? input.value : "" });
+    invoke("answer_dialog", { reply: { accept, text: input ? input.value : "", remember: !!always?.checked } }).then(() => permit && readPermits());
   };
-  const yes = el("button", { className: "main" }, leaving ? "Salir" : "Aceptar");
-  const no = kind !== "alert" && el("button", { type: "button", onclick: () => answer(false) }, leaving ? "Quedarse" : "Cancelar");
+  const [accept, refuse] = permit ? ["Permitir", "No permitir"] : leaving ? ["Salir", "Quedarse"] : ["Aceptar", "Cancelar"];
+  const yes = el("button", { className: "main" }, accept);
+  const no = kind !== "alert" && el("button", { type: "button", onclick: () => answer(false) }, refuse);
   $("dialog").replaceChildren(...[
-    el("strong", {}, leaving ? "¿Salir de esta página?" : `${hostOf(url) || "La página"} dice`),
-    el("p", {}, leaving ? "Puede que no se guarden los cambios." : message), input, el("div", { className: "buttons" }, ...[no, yes].filter(Boolean)),
+    el("strong", {}, leaving ? "¿Salir de esta página?" : `${hostOf(url) || "La página"} ${permit ? permit[2] : "dice"}`),
+    permit ? el("label", { className: "row" }, el("span", {}, "No volver a preguntar"), always) : el("p", {}, leaving ? "Puede que no se guarden los cambios." : message),
+    input, el("div", { className: "buttons" }, ...[no, yes].filter(Boolean)),
   ].filter(Boolean));
   $("dialog").onsubmit = (e) => { e.preventDefault(); answer(true); };
   $("dialog").onkeydown = (e) => { if (e.key === "Escape") { e.stopPropagation(); answer(false); } };
@@ -361,6 +367,34 @@ webview.listen("dialog", ({ payload }) => {
 });
 webview.listen("loading", ({ payload }) => body.toggle("loading", payload));
 webview.listen("auto-reloaded", () => say("Recargado al guardar"));
+
+// --- Permisos ----------------------------------------------------------------
+
+async function readPermits() {
+  app.permits = (await invoke("permissions")).decisions;
+  cards.refresh();
+}
+async function locate(gps) {
+  app.view.gps = gps;
+  save();
+  await invoke("set_location", { gps: { mode: gps.mode, ...sheets.coordinates(gps.at) } });
+  cards.refresh();
+}
+/** Cambia un permiso del sitio abierto; sin `kind`, vuelve a preguntarlos todos. */
+async function decide(kind, state) {
+  for (const k of kind ? [kind] : Object.keys(sheets.PERMISSIONS)) await invoke("set_permission", { kind: k, state: state ?? "ask" });
+  await readPermits();
+  if (!kind) showPermits();
+}
+function showPermits() {
+  if (!app.loaded) return say("Abre primero una página", true);
+  const { protocol, hostname } = new URL(app.url);
+  const secure = protocol === "https:" || /^(.+\.)?localhost$|^127\.|^\[::1\]$/.test(hostname);
+  return show("permissions", {
+    host: hostOf(app.url), secure, decisions: app.permits, gps: app.view.gps, decide: attempt(decide), locate: attempt(locate),
+    reload: async () => { await hide(); actions.reload(); },
+  });
+}
 
 // --- Girar -------------------------------------------------------------------
 
@@ -476,6 +510,7 @@ const actions = {
     else app.watching = await invoke("watch_pick");
     layout();
   },
+  permissions: () => (sheet === "permissions" ? hide() : showPermits()),
   open: (id) => invoke("open_phone", { id }),
   edit: (phone) => show("edit", { phone, close: hide, run: async (o) => { await invoke("edit_phone", { id: phone.id, ...o }); hide(); } }),
   remove: (phone) => show("remove", { phone, close: hide, run: async () => { await invoke("delete_phone", { id: phone.id }); hide(); } }),
@@ -537,5 +572,6 @@ if (start.record.address) await show("waiting", { host: hostOf(start.record.addr
 else await showAddress();
 // La simulación tiene que estar puesta antes de cargar la primera página.
 await layout();
+if (app.view.gps.mode !== "real") await locate(app.view.gps);
 if (start.record.address) await go(start.record.address).catch(() => showAddress());
 if (start.lost.length) say(`No se pudo copiar: ${start.lost.join(", ")}`, true);

@@ -1,7 +1,11 @@
 //! Copia la sesión de un teléfono a otro: cookies de todo el perfil y datos del sitio abierto.
 //! Vive solo en memoria, no pasa por la interfaz y no se registra. Lo único que se guarda, y
 //! cifrado, son las cookies que el navegador olvidaría al cerrarse.
-use crate::{cdp, Result};
+use crate::{
+    cdp,
+    permissions::{self, Decision},
+    Result,
+};
 use base64::Engine;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -14,6 +18,7 @@ const BLANK: &str = "/.mwat-session";
 pub struct Session {
     cookies: Vec<Value>,
     data: Option<Value>,
+    permissions: Vec<Decision>,
     /// Lo que no se pudo copiar, para avisar.
     pub lost: Vec<String>,
 }
@@ -78,9 +83,11 @@ pub async fn temporary(site: &Webview) -> Result<Vec<Value>> {
     Ok(all.into_iter().filter(|c| c["session"] == true).map(cookie).collect())
 }
 
-pub async fn export(site: &Webview) -> Result<Session> {
+pub async fn export(site: &Webview, phone: &str) -> Result<Session> {
     let cookies = read_cookies(site).await?.into_iter().map(cookie).collect();
-    let mut session = Session { cookies, data: None, lost: vec![] };
+    let mut permissions = permissions::list(site, phone).await?;
+    permissions.retain(|p| !p.brief);
+    let mut session = Session { cookies, data: None, permissions, lost: vec![] };
     let page = cdp::call(site, "Page.getFrameTree", json!({})).await?;
     if page["frameTree"]["frame"]["url"].as_str().is_some_and(|u| u.starts_with("http")) {
         let mut data = run(site, "read()").await?;
@@ -91,8 +98,14 @@ pub async fn export(site: &Webview) -> Result<Session> {
 }
 
 /// Escribe la sesión en un perfil nuevo. Devuelve lo que no se pudo copiar.
-pub async fn import(site: &Webview, session: Session) -> Vec<String> {
+pub async fn import(site: &Webview, phone: &str, session: Session) -> Vec<String> {
     let mut lost = session.lost;
+    for p in session.permissions {
+        let to = if p.allowed { "allow" } else { "block" };
+        if permissions::set(site, phone, p.kind, &p.origin, to).await.is_err() {
+            lost.push(format!("el permiso de {}", p.kind));
+        }
+    }
     let failed = write_cookies(site, session.cookies).await;
     if failed > 0 {
         lost.push(format!("{failed} cookies"));

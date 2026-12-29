@@ -1,7 +1,7 @@
 // Las tarjetas alrededor del teléfono.
 import { el, icon, PREFS, swatches } from "./look.js";
 import { time, weight } from "./format.js";
-import { short, toneDot } from "./sheets.js";
+import { PERMISSIONS, short, toneDot } from "./sheets.js";
 
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
@@ -79,6 +79,11 @@ export function mountCards(app, act, layout) {
     $("clear").closest("label").title = app.glass ? "" : "Windows tiene desactivados los efectos de transparencia";
     const folder = app.watching?.split(/[\\/]/).pop();
     $("watch").replaceChildren(...(folder ? [el("span", {}, folder), icon("x")] : [el("span", {}, "Elegir carpeta")]));
+    const given = app.permits.filter((p) => !p.brief).map((p) => `${PERMISSIONS[p.kind][1]}: ${p.allowed ? "sí" : "no"}`);
+    const gps = { fixed: "GPS simulado", off: "GPS sin señal" }[app.view.gps.mode];
+    const changes = gps ? [gps, ...given] : given;
+    $("permits").textContent = changes.length > 1 ? `${changes.length} cambios` : changes[0] ?? "Preguntar";
+    $("permits").title = ["Ubicación, cámara y otros permisos del sitio", ...changes].join("\n");
     if (app.phones !== shown) {
       shown = app.phones;
       phones();

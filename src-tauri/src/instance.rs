@@ -7,6 +7,7 @@ use crate::{
     inspector::{Change, Inspector},
     keys,
     perf::Perf,
+    permissions,
     place::Place,
     session::{self, Session},
     shape,
@@ -260,7 +261,7 @@ impl Phone {
     /// cambiar de dirección.
     pub fn dismiss_dialog(&self) {
         let id = self.id.clone();
-        let _ = self.app.run_on_main_thread(move || drop(dialogs::answer(&id, false, "")));
+        let _ = self.app.run_on_main_thread(move || drop(dialogs::dismiss(&id)));
     }
 
     /// Al abrirse, las DevTools borran `navigator.platform`.
@@ -329,8 +330,8 @@ impl Phone {
             }
             // También se cierra solo, por ejemplo al recargar.
             "Page.javascriptDialogClosed" => {
-                dialogs::forget(&self.id);
-                self.emit("dialog", ());
+                dialogs::script_closed(&self.id);
+                self.emit("dialog", dialogs::current(&self.id));
             }
             "Fetch.requestPaused" => self.later(|phone| async move {
                 session::fulfill(&phone.site()?, p["requestId"].clone()).await;
@@ -397,7 +398,7 @@ impl Phone {
         self.inspector.lock().unwrap().set_main_frame(frame);
         let import = self.import.lock().unwrap().take();
         let lost = match import {
-            Some(session) => session::import(&site, session).await,
+            Some(session) => session::import(&site, &self.id, session).await,
             None => {
                 let saved = fs::read(self.state().cookies(&self.id)).ok().and_then(|b| vault::open(&b).ok());
                 if let Some(cookies) = saved.and_then(|b| serde_json::from_slice(&b).ok()) {
@@ -442,6 +443,10 @@ impl Phone {
         }
         let (done, wait) = mpsc::channel();
         self.later(|phone| async move {
+            // Un permiso dado «solo esta vez» no debe seguir ahí al volver a abrir.
+            if let Ok(site) = phone.site() {
+                permissions::end(&site, &phone.id);
+            }
             let result = phone.keep_cookies().await;
             let _ = done.send(());
             result

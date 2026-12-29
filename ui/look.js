@@ -64,6 +64,19 @@ export const paintIcons = (root = document) => {
   for (const node of root.querySelectorAll("[data-icon]")) node.prepend(icon(node.dataset.icon));
 };
 
+/** Selector de una opción entre varias. */
+export function pick(label, options, value, choose) {
+  const group = el("div", { className: "pick", role: "radiogroup", ariaLabel: label });
+  const mark = (value) => { for (const b of group.children) b.setAttribute("aria-checked", b.dataset.value === value); };
+  for (const [id, name] of Object.entries(options)) {
+    const b = el("button", { type: "button", role: "radio", onclick: () => { if (b.getAttribute("aria-checked") !== "true") { mark(id); choose(id); } } }, name);
+    b.dataset.value = id;
+    group.append(b);
+  }
+  mark(value);
+  return group;
+}
+
 /** Fila de tonos con uno elegido; el último es un color propio. */
 export function swatches(tone, pick) {
   const row = el("div", { className: "swatches", role: "radiogroup", ariaLabel: "Tono" });

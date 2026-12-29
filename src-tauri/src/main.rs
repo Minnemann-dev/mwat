@@ -10,6 +10,7 @@ mod inspector;
 mod instance;
 mod keys;
 mod perf;
+mod permissions;
 mod place;
 mod session;
 mod shape;
@@ -75,7 +76,11 @@ fn main() {
             commands::dissolve,
             commands::drag,
             commands::focus,
+            commands::density,
             commands::answer_dialog,
+            commands::permissions,
+            commands::set_permission,
+            commands::set_location,
             commands::apply_view,
             commands::navigate,
             commands::history_go,

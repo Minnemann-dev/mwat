@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Permisos</title>
+<style>
+  body { margin: 0; padding: 20px; font: 16px/1.45 system-ui, sans-serif; color: #17202a; background: #f4f6f8; }
+  h1 { font-size: 24px; margin: 0 0 14px; }
+  button { display: block; width: 100%; min-height: 48px; margin: 0 0 8px; border: 0; border-radius: 12px; background: #1b6ef3; color: #fff; font: 600 16px system-ui; }
+  output { display: block; min-height: 24px; margin: 0 0 14px; color: #45505c; overflow-wrap: anywhere; }
+</style>
+<h1>Permisos</h1>
+<button data-ask="location">Dónde estoy</button><output id="location"></output>
+<button data-ask="media">Cámara y micrófono</button><output id="media"></output>
+<button data-ask="notifications">Notificaciones</button><output id="notifications"></output>
+<button data-ask="clipboard">Pegar</button><output id="clipboard"></output>
+<script>
+  const ask = {
+    location: () => new Promise((ok, fail) => navigator.geolocation.getCurrentPosition((p) => ok(`${p.coords.latitude}, ${p.coords.longitude}`), (e) => fail(`Error ${e.code}: ${e.message}`), { timeout: 8000 })),
+    media: async () => { const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: true }); const kinds = s.getTracks().map((t) => t.kind).join(" y "); s.getTracks().forEach((t) => t.stop()); return kinds; },
+    notifications: () => Notification.requestPermission(),
+    clipboard: async () => (await navigator.clipboard.readText()) || "vacío",
+  };
+  for (const b of document.querySelectorAll("button")) b.onclick = async () => {
+    const out = document.getElementById(b.dataset.ask);
+    out.textContent = "Preguntando…";
+    out.textContent = await ask[b.dataset.ask]().catch(String);
+  };
+</script>
