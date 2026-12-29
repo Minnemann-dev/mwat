@@ -3,7 +3,7 @@
 //! Los webviews se llaman `phone-<id>`, `site-<id>` e `inspector-<id>`. Un comando sabe a qué
 //! teléfono pertenece por el webview que lo llama, nunca por un argumento.
 use crate::{
-    cdp, glass,
+    cdp, dialogs, glass,
     inspector::{Change, Inspector},
     keys,
     perf::Perf,
@@ -51,6 +51,7 @@ const EVENTS: &[&str] = &[
     "Page.frameStartedLoading",
     "Page.frameStoppedLoading",
     "Page.loadEventFired",
+    "Page.javascriptDialogClosed",
     "Fetch.requestPaused",
 ];
 
@@ -76,6 +77,8 @@ pub struct Phone {
     /// Últimas cookies sin caducidad guardadas; `None` hasta que se repongan al abrir.
     kept: Mutex<Option<Vec<Value>>>,
     main_frame: Mutex<String>,
+    /// Por qué falló la última página.
+    failure: Mutex<String>,
     /// Aún no ha cargado ninguna página de verdad.
     fresh: AtomicBool,
 }
@@ -120,6 +123,12 @@ fn text(e: impl std::fmt::Display) -> String {
 
 pub async fn pause(ms: u64) {
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms))).await;
+}
+
+/// Error que impide seguir: se muestra aunque no haya ninguna ventana.
+pub async fn complain(message: String) {
+    let dialog = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("MovilView").set_description(message);
+    let _ = tauri::async_runtime::spawn_blocking(move || dialog.show()).await;
 }
 
 /// Recorta el sitio; sin `show` queda invisible, pero la página no se entera.
@@ -222,6 +231,13 @@ impl Phone {
         }
     }
 
+    /// Descarta el aviso que tenga abierto la página: mientras espera, no puede recargarse ni
+    /// cambiar de dirección.
+    pub fn dismiss_dialog(&self) {
+        let id = self.id.clone();
+        let _ = self.app.run_on_main_thread(move || drop(dialogs::answer(&id, false, "")));
+    }
+
     /// Al abrirse, las DevTools borran `navigator.platform`.
     pub async fn restore_user_agent(&self) {
         let ua = self.user_agent.lock().unwrap().clone();
@@ -234,6 +250,7 @@ impl Phone {
         let phone = Arc::downgrade(self);
         let watcher = watcher::watch(path.clone(), move || {
             if let Some((phone, site)) = phone.upgrade().and_then(|p| p.site().ok().map(|s| (p, s))) {
+                phone.dismiss_dialog();
                 tauri::async_runtime::block_on(async {
                     let _ = cdp::call(&site, "Page.reload", json!({"ignoreCache": true})).await;
                 });
@@ -263,7 +280,7 @@ impl Phone {
                     *self.main_frame.lock().unwrap() = id.into();
                     self.inspector.lock().unwrap().set_main_frame(id);
                     if let Some(url) = frame["unreachableUrl"].as_str() {
-                        self.emit("unreachable", url);
+                        self.emit("unreachable", json!({"url": url, "reason": *self.failure.lock().unwrap()}));
                     }
                     self.moved_to(&frame["url"]);
                     let real = frame["url"].as_str().is_some_and(|u| u.starts_with("http") && !session::is_blank(u));
@@ -285,11 +302,19 @@ impl Phone {
                     Ok(())
                 });
             }
+            // También se cierra solo, por ejemplo al recargar.
+            "Page.javascriptDialogClosed" => {
+                dialogs::forget(&self.id);
+                self.emit("dialog", ());
+            }
             "Fetch.requestPaused" => self.later(|phone| async move {
                 session::fulfill(&phone.site()?, p["requestId"].clone()).await;
                 Ok(())
             }),
             _ => {
+                if event == "Network.loadingFailed" && p["type"] == "Document" {
+                    *self.failure.lock().unwrap() = p["errorText"].as_str().unwrap_or_default().into();
+                }
                 self.perf.lock().unwrap().handle(event, &p, &main_frame);
                 let changes = self.inspector.lock().unwrap().handle(event, &p);
                 self.publish(changes);
@@ -332,6 +357,9 @@ impl Phone {
         clip_site(&site, vec![], vec![])?;
         let phone = self.clone();
         cdp::subscribe(&site, EVENTS, move |event, p| phone.on_cdp(event, p)).map_err(text)?;
+        cdp::trust_local(&site).map_err(text)?;
+        let phone = self.clone();
+        dialogs::listen(&site, self.id.clone(), move |question| phone.emit("dialog", question)).map_err(text)?;
         let phone = self.clone();
         keys::listen(&site, move |name| phone.emit("action", name)).map_err(text)?;
         for domain in ["Page", "Network", "Runtime", "Log"] {
@@ -425,6 +453,7 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<
             import: Mutex::new(import),
             kept: Default::default(),
             main_frame: Default::default(),
+            failure: Default::default(),
             fresh: AtomicBool::new(true),
         });
         phones.insert(id.into(), phone.clone());
@@ -468,6 +497,7 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<
         }
         WindowEvent::Destroyed => {
             glass::forget(HWND(hwnd as _));
+            dialogs::forget(&phone.id);
             closed(&handle, &phone.id);
         }
         _ => {}

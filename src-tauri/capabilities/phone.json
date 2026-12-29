@@ -15,6 +15,7 @@
     "allow-dissolve",
     "allow-drag",
     "allow-focus",
+    "allow-answer-dialog",
     "allow-apply-view",
     "allow-navigate",
     "allow-history-go",

@@ -4,6 +4,7 @@ mod address;
 mod cdp;
 mod commands;
 mod devices;
+mod dialogs;
 mod glass;
 mod inspector;
 mod instance;
@@ -18,7 +19,6 @@ mod watcher;
 
 use instance::App;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -27,7 +27,7 @@ fn launch(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = instance::open(&app, store::MAIN, None).await {
-            app.dialog().message(e).title("MovilView").kind(MessageDialogKind::Error).blocking_show();
+            instance::complain(e).await;
             app.exit(1);
         }
     });
@@ -63,7 +63,6 @@ fn main() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| launch(app)));
     }
     builder
-        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::boot,
             commands::screen,
@@ -71,6 +70,7 @@ fn main() {
             commands::dissolve,
             commands::drag,
             commands::focus,
+            commands::answer_dialog,
             commands::apply_view,
             commands::navigate,
             commands::history_go,

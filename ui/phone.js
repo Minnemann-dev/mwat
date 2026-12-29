@@ -29,6 +29,7 @@ const app = {
   devices: [],
   network: "online",
   url: "",
+  shown: "", // dirección de la página a la vista; `url` puede ser la que se está abriendo
   loaded: false, // hay una página a la vista
   open: false, // tarjetas desplegadas
   scale: 1,
@@ -50,7 +51,8 @@ const attempt = (work) => async (...args) => {
 let work; // área útil de la pantalla
 let win; // tamaño de la ventana y centro del teléfono
 let covered = true; // el sitio está oculto detrás de una imagen o de una hoja
-let turning = false;
+let turning = false; // girando: no hay cristal a la vista
+let rotating = false; // desde que se pide girar hasta que termina
 let toasting = false;
 
 async function measure() {
@@ -69,12 +71,14 @@ const area = ({ x, y, w, h, r = 0 }) => ({ x: px(x), y: px(y), w: px(x + w) - px
 /** Zona del sitio en la ventana y lo que se recorta de ella. */
 function siteAreas(d, g, phone) {
   const k = phone.w / g.totalW;
+  const site = { x: phone.x + (g.mx + g.site.x) * k, y: phone.y + (g.my + g.site.y) * k, w: g.site.w * k, h: g.site.h * k };
   const inside = (r) => ({ x: px((r.x - g.site.x) * k), y: px((r.y - g.site.y) * k), w: px(r.w * k), h: px(r.h * k), r: px(r.r * k) });
-  return {
-    site: area({ x: phone.x + (g.mx + g.site.x) * k, y: phone.y + (g.my + g.site.y) * k, w: g.site.w * k, h: g.site.h * k }),
-    clip: covered ? null : inside({ x: 0, y: 0, w: g.W, h: g.H, r: d.radius }),
-    holes: g.controls || !g.hole ? [] : [inside(g.hole)],
-  };
+  const holes = g.controls || !g.hole ? [] : [inside(g.hole)];
+  if (!$("dialog").hidden) {
+    const { x, y, width: w, height: h } = $("dialog").getBoundingClientRect();
+    holes.push(area({ x: x - site.x, y: y - site.y, w, h, r: 24 }));
+  }
+  return { site: area(site), clip: covered ? null : inside({ x: 0, y: 0, w: g.W, h: g.H, r: d.radius }), holes };
 }
 
 function compute() {
@@ -169,7 +173,8 @@ async function pass({ ms, slide, sweep }) {
       ms, slide, ...areas,
     },
   });
-  await applyView(d, g, areas.site.w / devicePixelRatio / g.site.w);
+  // Una página colgada no contesta: no debe detener la interfaz.
+  await Promise.race([applyView(d, g, areas.site.w / devicePixelRatio / g.site.w), sleep(1200)]);
 }
 
 let applied = "";
@@ -205,7 +210,7 @@ function layout({ ms = 0, slide = false, sweep = null } = {}) {
 // --- Tarjetas ----------------------------------------------------------------
 
 async function toggle(open = !app.open) {
-  if (open === app.open || turning) return;
+  if (open === app.open || rotating) return;
   app.open = open;
   if (open) {
     body.add("wide");
@@ -259,6 +264,8 @@ async function cover() {
     await image.decode().catch(() => {});
   }
   image.hidden = !shot;
+  // Sin imagen, la hoja translúcida dejaría ver el escritorio.
+  $("screen").classList.toggle("blank", !shot);
   covered = true;
   await layout();
 }
@@ -308,17 +315,54 @@ async function go(address) {
 }
 
 webview.listen("url", ({ payload }) => {
-  app.url = payload;
+  app.url = app.shown = payload;
   if (document.activeElement !== $("url")) $("url").value = sheets.short(payload);
   if (app.loaded) return void layout();
   app.loaded = true;
   hide();
 });
-webview.listen("unreachable", ({ payload }) => {
+/** Explica por qué no se pudo abrir una página. */
+function trouble(url, reason) {
+  const host = hostOf(url);
+  if (app.network === "offline") return "Estás simulando estar sin red.";
+  if (reason.includes("INTERNET_DISCONNECTED")) return "Este equipo no tiene conexión.";
+  if (reason.includes("CERT_")) return `El certificado de ${host} no es válido.`;
+  if (reason.includes("NAME_NOT_RESOLVED")) return `No existe ${host}. Revisa la dirección.`;
+  if (reason.includes("SSL_")) return `${host} no responde por https. Prueba con http.`;
+  return `No responde ${host}. ¿Está encendido el servidor?`;
+}
+webview.listen("unreachable", ({ payload: { url, reason } }) => {
   app.loaded = false;
   covered = true;
   $("still").hidden = true;
-  showAddress({ value: payload, error: `No responde ${hostOf(payload)}. ¿Está encendido el servidor?` });
+  showAddress({ value: url, error: trouble(url, reason) });
+});
+/** Dibuja el alert(), confirm() o prompt() de la página, que espera detenida. */
+async function question({ kind, url, message, value }) {
+  const leaving = kind === "leave";
+  const input = kind === "prompt" && el("input", { value, ariaLabel: message });
+  const answer = (accept) => {
+    if (leaving && !accept) { app.url = app.shown; $("url").value = sheets.short(app.url); }
+    invoke("answer_dialog", { accept, text: input ? input.value : "" });
+  };
+  const yes = el("button", { className: "main" }, leaving ? "Salir" : "Aceptar");
+  const no = kind !== "alert" && el("button", { type: "button", onclick: () => answer(false) }, leaving ? "Quedarse" : "Cancelar");
+  $("dialog").replaceChildren(...[
+    el("strong", {}, leaving ? "¿Salir de esta página?" : `${hostOf(url) || "La página"} dice`),
+    el("p", {}, leaving ? "Puede que no se guarden los cambios." : message), input, el("div", { className: "buttons" }, ...[no, yes].filter(Boolean)),
+  ].filter(Boolean));
+  $("dialog").onsubmit = (e) => { e.preventDefault(); answer(true); };
+  $("dialog").onkeydown = (e) => { if (e.key === "Escape") { e.stopPropagation(); answer(false); } };
+  $("dialog").hidden = false;
+  await layout();
+  await invoke("focus", { site: false });
+  if (input) input.select(); else yes.focus();
+}
+webview.listen("dialog", ({ payload }) => {
+  if (payload) return void question(payload);
+  $("dialog").hidden = true;
+  layout();
+  if (!sheet) invoke("focus", { site: true });
 });
 webview.listen("loading", ({ payload }) => body.toggle("loading", payload));
 webview.listen("auto-reloaded", () => say("Recargado al guardar"));
@@ -326,9 +370,13 @@ webview.listen("auto-reloaded", () => say("Recargado al guardar"));
 // --- Girar -------------------------------------------------------------------
 
 async function rotate() {
-  if (turning) return;
+  if (rotating) return;
+  rotating = true;
+  try { await (calm.matches ? set({ landscape: !app.view.landscape }) : spinAround()); } finally { rotating = false; }
+}
+
+async function spinAround() {
   const { landscape } = app.view;
-  if (calm.matches) return set({ landscape: !landscape });
   await cover();
   const before = panes().map(([, r]) => r);
   turning = true;

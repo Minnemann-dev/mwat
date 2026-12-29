@@ -8,7 +8,7 @@ fn main() {
             "arrange",
             "dissolve",
             "drag",
-            "focus",
+            "focus", "answer_dialog",
             "apply_view",
             "navigate",
             "history_go",

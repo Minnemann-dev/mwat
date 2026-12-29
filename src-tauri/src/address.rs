@@ -1,5 +1,5 @@
 //! Convierte lo que se escribe en la barra de direcciones en una URL.
-use url::Url;
+use url::{Host, Url};
 
 pub fn normalize(input: &str) -> Result<Url, String> {
     let text = input.trim();
@@ -32,6 +32,16 @@ pub fn normalize(input: &str) -> Result<Url, String> {
     Ok(url)
 }
 
+/// Dirección de este equipo o de la red local. Ahí es normal un certificado hecho en casa.
+pub fn is_private(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => name == "localhost" || [".localhost", ".local", ".test"].iter().any(|end| name.ends_with(end)),
+        Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 fn is_local(text: &str) -> bool {
     let host = text.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.rsplit_once(':').map_or(host, |(h, _)| h);
@@ -43,7 +53,22 @@ fn is_local(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use super::{is_private, normalize};
+
+    #[test]
+    fn certificados_propios_solo_en_la_red_local() {
+        for (url, expected) in [
+            ("https://localhost:3000/", true),
+            ("https://192.168.1.10/", true),
+            ("https://[::1]:8443/", true),
+            ("https://mi-app.test/", true),
+            ("https://8.8.8.8/", false),
+            ("https://ejemplo.com/", false),
+            ("https://localhost.ejemplo.com/", false),
+        ] {
+            assert_eq!(is_private(&url.parse().unwrap()), expected, "{url}");
+        }
+    }
 
     #[test]
     fn direcciones() {

@@ -1,10 +1,13 @@
 //! Puente con el Chrome DevTools Protocol del WebView2 que muestra el sitio.
 use serde_json::Value;
+use crate::address;
 use tauri::{Runtime, Webview};
 use webview2_com::{
     CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
+    Microsoft::Web::WebView2::Win32::{ICoreWebView2_14, COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW},
+    ServerCertificateErrorDetectedEventHandler,
 };
-use windows::core::{HSTRING, PWSTR};
+use windows::core::{Interface, HSTRING, PWSTR};
 
 /// Llama a un método CDP y espera su respuesta.
 pub async fn call<R: Runtime>(
@@ -45,6 +48,27 @@ pub async fn call<R: Runtime>(
         .await
         .unwrap_or_else(|| Err("el visor se cerró".into()))
         .map_err(|e| format!("{method}: {e}"))
+}
+
+/// Acepta certificados hechos en casa, pero solo de direcciones locales.
+pub fn trust_local<R: Runtime>(site: &Webview<R>) -> tauri::Result<()> {
+    site.with_webview(|wv| {
+        let handler = ServerCertificateErrorDetectedEventHandler::create(Box::new(|_, args| {
+            if let Some(args) = args {
+                let mut raw = PWSTR::null();
+                unsafe { args.RequestUri(&mut raw)? };
+                if webview2_com::take_pwstr(raw).parse().is_ok_and(|url| address::is_private(&url)) {
+                    unsafe { args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)? };
+                }
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        let core = unsafe { wv.controller().CoreWebView2() }.and_then(|c| c.cast::<ICoreWebView2_14>());
+        if let Err(e) = core.and_then(|c| unsafe { c.add_ServerCertificateErrorDetected(&handler, &mut token) }) {
+            eprintln!("certificados: {e}");
+        }
+    })
 }
 
 /// Suscribe `handler` a varios eventos CDP. Se ejecuta en el hilo principal.

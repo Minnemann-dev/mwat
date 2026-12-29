@@ -3,9 +3,9 @@
 use crate::{
     address, cdp,
     devices::{self, Os, DEVICES},
-    glass,
+    dialogs, glass,
     inspector::{self, Change, Entry},
-    instance::{broadcast, clip_site, empty_trash, open, title, App, Me, Phone},
+    instance::{broadcast, clip_site, complain, empty_trash, open, title, App, Me, Phone},
     keys,
     place::{work_area, Point},
     session,
@@ -16,11 +16,11 @@ use crate::{
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl,
     WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_dialog::DialogExt;
 use windows::Win32::Foundation::HWND;
 
 /// Separación entre un teléfono y el clon que se abre al lado.
@@ -38,7 +38,7 @@ pub async fn boot(me: Me) -> Result<Value> {
         Ok(lost) => lost,
         Err(e) => {
             // Sin sitio no hay nada que mostrar, y la ventana aún es invisible.
-            me.app.dialog().message(&e).title("MovilView").blocking_show();
+            complain(e.clone()).await;
             me.window()?.close().map_err(text)?;
             return Err(e);
         }
@@ -119,6 +119,12 @@ pub fn focus(me: Me, site: bool) -> Result<()> {
     me.app.get_webview(&label).ok_or("sin visor")?.set_focus().map_err(text)
 }
 
+/// Respuesta a un `alert()`, `confirm()` o `prompt()` de la página.
+#[tauri::command]
+pub fn answer_dialog(me: Me, accept: bool, text: String) -> Result<()> {
+    dialogs::answer(&me.id, accept, &text).map_err(|e| e.to_string())
+}
+
 // --- Sitio -------------------------------------------------------------------
 
 #[derive(Deserialize)]
@@ -190,6 +196,7 @@ pub async fn apply_view(me: Me, view: View) -> Result<()> {
 #[tauri::command]
 pub async fn navigate(me: Me, address: String) -> Result<String> {
     let url = address::normalize(&address)?;
+    me.dismiss_dialog();
     me.site()?.navigate(url.clone()).map_err(text)?;
     me.edit(|r| r.address = url.to_string());
     broadcast(&me.app);
@@ -199,6 +206,7 @@ pub async fn navigate(me: Me, address: String) -> Result<String> {
 #[tauri::command]
 pub async fn history_go(me: Me, delta: i64) -> Result<()> {
     let site = me.site()?;
+    me.dismiss_dialog();
     let history = cdp::call(&site, "Page.getNavigationHistory", json!({})).await?;
     let index = history["currentIndex"].as_i64().unwrap_or(0) + delta;
     let Some(entry) = usize::try_from(index).ok().and_then(|i| history["entries"].get(i)) else {
@@ -212,6 +220,7 @@ pub async fn history_go(me: Me, delta: i64) -> Result<()> {
 
 #[tauri::command]
 pub async fn reload(me: Me, hard: bool) -> Result<()> {
+    me.dismiss_dialog();
     cdp::call(&me.site()?, "Page.reload", json!({"ignoreCache": hard})).await?;
     Ok(())
 }
@@ -244,24 +253,24 @@ pub async fn capture(me: Me) -> Result<Value> {
     Ok(cdp::call(&me.site()?, "Page.captureScreenshot", json!({"format": "png"})).await?["data"].take())
 }
 
+/// Pregunta por un archivo o carpeta sin detener los demás comandos.
+async fn ask(run: impl FnOnce() -> Option<PathBuf> + Send + 'static) -> Result<Option<PathBuf>> {
+    tauri::async_runtime::spawn_blocking(run).await.map_err(text)
+}
+
 #[tauri::command]
 pub async fn save_png(me: Me, data: String, name: String) -> Result<Option<String>> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(text)?;
-    let dialog = me.app.dialog().file().add_filter("PNG", &["png"]).set_file_name(name);
-    let Some(file) = dialog.set_parent(&me.window()?).blocking_save_file() else {
-        return Ok(None);
-    };
-    let path = file.into_path().map_err(text)?;
+    let dialog = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name(name).set_parent(&me.window()?);
+    let Some(path) = ask(|| dialog.save_file()).await? else { return Ok(None) };
     std::fs::write(&path, bytes).map_err(|e| format!("No se pudo guardar: {e}"))?;
     Ok(Some(path.display().to_string()))
 }
 
 #[tauri::command]
 pub async fn watch_pick(me: Me) -> Result<Option<String>> {
-    let Some(folder) = me.app.dialog().file().set_parent(&me.window()?).blocking_pick_folder() else {
-        return Ok(None);
-    };
-    let path = folder.into_path().map_err(text)?;
+    let dialog = rfd::FileDialog::new().set_parent(&me.window()?);
+    let Some(path) = ask(|| dialog.pick_folder()).await? else { return Ok(None) };
     me.watch(path.clone())?;
     Ok(Some(path.display().to_string()))
 }

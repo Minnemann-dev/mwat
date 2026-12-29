@@ -14,7 +14,9 @@ serde_json = "1"
 notify = "8"
 base64 = "0.22"
 url = "2"
-tauri-plugin-dialog = "2"
+# Diálogos de Windows. El plugin de Tauri no sirve aquí: sustituye alert() y confirm() en todas
+# las páginas, también en la que se prueba.
+rfd = { version = "0.18", default-features = false }
 tauri-plugin-single-instance = "2"
 uuid = { version = "1", features = ["v4"] }
 
