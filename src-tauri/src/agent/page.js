@@ -211,12 +211,21 @@
         for (let n = hit; n; n = parent(n)) if (!pans.test(getComputedStyle(n).touchAction)) return false;
         return true;
       };
-      for (const a of [0, -.12, .08, -.24, -.34]) {
+      // El dedo va algo por delante de lo que arrastra. Si así entra en un iframe de otro sitio, el
+      // navegador mezcla sus coordenadas con las de la página, y esta salta.
+      const frames = [...document.querySelectorAll("iframe")].map((f) => f.getBoundingClientRect()), AHEAD = 140;
+      const clear = (x, y) => !frames.some((r) => Math.min(x, x + dx * AHEAD) < r.right && Math.max(x, x + dx * AHEAD) > r.left && Math.min(y, y + dy * AHEAD) < r.bottom && Math.max(y, y + dy * AHEAD) > r.top);
+      let second = null;
+      for (const a of [0, -.12, .08, -.24, -.34, .16, .3]) {
         for (const b of [.5, .25, .75, .04, .96]) {
           const x = W * (dx ? lean(dx) - a * dx : b), y = H * (dy ? lean(dy) - a * dy : b);
-          if (free(under(window, v.offsetLeft + x, v.offsetTop + y))) return at(x, y);
+          const px = v.offsetLeft + x, py = v.offsetTop + y;
+          if (!free(under(window, px, py))) continue;
+          if (clear(px, py)) return at(x, y);
+          second ??= at(x, y);
         }
       }
+      if (second) return second;
       return at(W * lean(dx), H * lean(dy));
     },
 
