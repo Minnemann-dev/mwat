@@ -11,17 +11,19 @@ use crate::{
     session::{self, Session},
     shape,
     store::{self, Record, Store, MAIN},
-    watcher, Result,
+    vault, watcher, Result,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
+    fs,
+    io::ErrorKind,
     ops::Deref,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering::SeqCst},
-        Arc, Mutex,
+        mpsc, Arc, Mutex,
     },
     time::Duration,
 };
@@ -55,6 +57,7 @@ const EVENTS: &[&str] = &[
 pub struct App {
     pub store: Mutex<Store>,
     phones: Mutex<HashMap<String, Arc<Phone>>>,
+    home: PathBuf,
     /// Carpeta de datos alternativa, para probar sin tocar la del usuario.
     folder: Option<PathBuf>,
 }
@@ -70,6 +73,8 @@ pub struct Phone {
     pub watching: Mutex<Option<(PathBuf, notify::RecommendedWatcher)>>,
     /// Sesión por copiar antes de mostrar nada.
     import: Mutex<Option<Session>>,
+    /// Últimas cookies sin caducidad guardadas; `None` hasta que se repongan al abrir.
+    kept: Mutex<Option<Vec<Value>>>,
     main_frame: Mutex<String>,
     /// Aún no ha cargado ninguna página de verdad.
     fresh: AtomicBool,
@@ -132,7 +137,17 @@ impl App {
     pub fn new(app: &AppHandle) -> Self {
         let folder = std::env::var_os("MOVILVIEW_HOME").map(PathBuf::from);
         let home = folder.clone().or_else(|| app.path().app_local_data_dir().ok()).unwrap_or_default();
-        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), folder }
+        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), home, folder }
+    }
+
+    /// Dónde se guardan las cookies sin caducidad de un teléfono.
+    fn cookies(&self, id: &str) -> PathBuf {
+        self.home.join("cookies").join(id).with_extension("bin")
+    }
+
+    /// Centros de los teléfonos abiertos.
+    pub fn homes(&self) -> Vec<(i32, i32)> {
+        self.phones.lock().unwrap().values().filter_map(|p| p.place.home()).collect()
     }
 
     pub fn phone(&self, id: &str) -> Option<Arc<Phone>> {
@@ -328,10 +343,60 @@ impl Phone {
         *self.main_frame.lock().unwrap() = frame.into();
         self.inspector.lock().unwrap().set_main_frame(frame);
         let import = self.import.lock().unwrap().take();
-        Ok(match import {
+        let lost = match import {
             Some(session) => session::import(&site, session).await,
-            None => vec![],
-        })
+            None => {
+                let saved = fs::read(self.state().cookies(&self.id)).ok().and_then(|b| vault::open(&b).ok());
+                if let Some(cookies) = saved.and_then(|b| serde_json::from_slice(&b).ok()) {
+                    session::write_cookies(&site, cookies).await;
+                }
+                vec![]
+            }
+        };
+        *self.kept.lock().unwrap() = Some(vec![]);
+        let phone = Arc::downgrade(self);
+        tauri::async_runtime::spawn(async move {
+            // El navegador no avisa cuando cambian. Guardarlas solo al cerrar las perdería si
+            // se apaga el equipo con la app abierta.
+            while let Some(phone) = phone.upgrade().filter(|p| p.site().is_ok()) {
+                let _ = phone.keep_cookies().await;
+                drop(phone);
+                pause(4000).await;
+            }
+        });
+        Ok(lost)
+    }
+
+    /// Guarda cifradas las cookies que el navegador olvida al cerrarse.
+    async fn keep_cookies(&self) -> Result<()> {
+        let cookies = session::temporary(&self.site()?).await?;
+        let state = self.state();
+        let mut kept = self.kept.lock().unwrap();
+        // Un teléfono borrado no debe dejar nada en el disco.
+        if kept.as_ref().is_none_or(|k| *k == cookies) || state.store.lock().unwrap().find(&self.id).is_none() {
+            return Ok(());
+        }
+        let sealed = vault::seal(&serde_json::to_vec(&cookies).map_err(text)?).map_err(text)?;
+        store::write(state.cookies(&self.id), &sealed).map_err(text)?;
+        *kept = Some(cookies);
+        Ok(())
+    }
+
+    /// Guarda la sesión y cierra la ventana, aunque el navegador no responda.
+    fn close(self: &Arc<Self>) {
+        let (done, wait) = mpsc::channel();
+        self.later(|phone| async move {
+            let result = phone.keep_cookies().await;
+            let _ = done.send(());
+            result
+        });
+        let phone = self.clone();
+        std::thread::spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_millis(800));
+            if let Ok(window) = phone.window() {
+                let _ = window.destroy();
+            }
+        });
     }
 }
 
@@ -358,6 +423,7 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<
             user_agent: Default::default(),
             watching: Default::default(),
             import: Mutex::new(import),
+            kept: Default::default(),
             main_frame: Default::default(),
             fresh: AtomicBool::new(true),
         });
@@ -395,11 +461,16 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<
     let on_key = phone.clone();
     keys::listen(window.as_ref(), move |name| on_key.emit("action", name)).map_err(text)?;
     let (handle, hwnd) = (app.clone(), hwnd.0 as isize);
-    window.on_window_event(move |event| {
-        if let WindowEvent::Destroyed = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            phone.close();
+        }
+        WindowEvent::Destroyed => {
             glass::forget(HWND(hwnd as _));
             closed(&handle, &phone.id);
         }
+        _ => {}
     });
     broadcast(app);
     Ok(())
@@ -432,7 +503,8 @@ pub async fn empty_trash(app: &AppHandle) {
         let trash = state.store.lock().unwrap().data.trash.clone();
         for id in &trash {
             let Ok(Some(profile)) = store::profile(id) else { continue };
-            if app.remove_profile(profile).await.is_ok() {
+            let clean = fs::remove_file(state.cookies(id)).map_or_else(|e| e.kind() == ErrorKind::NotFound, |()| true);
+            if app.remove_profile(profile).await.is_ok() && clean {
                 state.store.lock().unwrap().edit(|d| d.trash.retain(|t| t != id));
             }
         }

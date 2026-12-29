@@ -314,16 +314,17 @@ fn clean(name: &str) -> Result<String> {
     if name.is_empty() { Err("Escribe un nombre".into()) } else { Ok(name) }
 }
 
-/// Centro para un teléfono nuevo: al lado del actual si cabe; si no, un poco corrido.
-fn beside((x, y): Point, width: i32, work: Area) -> Point {
+/// Centro para un teléfono nuevo: el hueco libre más cercano a los lados del actual; si no hay
+/// ninguno, un poco corrido hacia abajo.
+fn beside((x, y): Point, width: i32, work: Area, taken: &[Point]) -> Point {
     let step = width + GAP;
-    if x + step + width / 2 <= work.x + work.w {
-        (x + step, y)
-    } else if x - step - width / 2 >= work.x {
-        (x - step, y)
-    } else {
-        (x + GAP, y + GAP)
-    }
+    let fits = |&(x, _): &Point| x - width / 2 >= work.x && x + width / 2 <= work.x + work.w;
+    let free = |c: &Point| taken.iter().all(|t| (t.0 - c.0).abs() >= width || (t.1 - c.1).abs() >= width);
+    let sides = (1..9).flat_map(|n| [(x + n * step, y), (x - n * step, y)]);
+    sides.into_iter().find(|c| fits(c) && free(c)).unwrap_or_else(|| {
+        let mut down = (1..).map(|n| (x + n * GAP, y + n * GAP));
+        down.find(|c| !taken.contains(c)).unwrap_or((x, y))
+    })
 }
 
 #[tauri::command]
@@ -331,9 +332,9 @@ pub async fn clone_phone(me: Me, name: String, tone: String, session: bool, widt
     let name = clean(&name)?;
     let import = if session { Some(session::export(&me.site()?).await?) } else { None };
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let center = me.place.home().map(|home| beside(home, width, me.place.work()));
-    let record = Record { id: id.clone(), name, tone, center, ..me.record() };
     let state = me.state();
+    let center = me.place.home().map(|home| beside(home, width, me.place.work(), &state.homes()));
+    let record = Record { id: id.clone(), name, tone, center, ..me.record() };
     state.store.lock().unwrap().edit(|d| d.phones.push(record));
     // Primero en disco: un perfil que no esté anotado no se podría borrar después.
     state.flush()?;
@@ -538,10 +539,13 @@ mod tests {
     #[test]
     fn el_clon_se_abre_al_lado() {
         let work = Area { x: 0, y: 0, w: 2560, h: 1392, r: 0 };
-        assert_eq!(beside((800, 700), 440, work), (1284, 700));
-        assert_eq!(beside((2300, 700), 440, work), (1816, 700), "sin sitio a la derecha");
+        assert_eq!(beside((800, 700), 440, work, &[(800, 700)]), (1284, 700));
+        assert_eq!(beside((2300, 700), 440, work, &[(2300, 700)]), (1816, 700), "sin sitio a la derecha");
+        assert_eq!(beside((800, 700), 440, work, &[(800, 700), (1284, 700)]), (316, 700), "derecha ocupada");
+        assert_eq!(beside((800, 700), 440, work, &[(800, 700), (1200, 650), (400, 700)]), (1768, 700), "el siguiente hueco");
         let small = Area { w: 900, ..work };
-        assert_eq!(beside((450, 300), 440, small), (494, 344), "sin sitio a ningún lado");
+        assert_eq!(beside((450, 300), 440, small, &[(450, 300)]), (494, 344), "sin sitio a ningún lado");
+        assert_eq!(beside((450, 300), 440, small, &[(450, 300), (494, 344)]), (538, 388), "ni encima de otro");
     }
 
     #[test]

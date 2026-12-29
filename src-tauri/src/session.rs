@@ -1,5 +1,6 @@
 //! Copia la sesión de un teléfono a otro: cookies de todo el perfil y datos del sitio abierto.
-//! Vive solo en memoria, no pasa por la interfaz y no se registra.
+//! Vive solo en memoria, no pasa por la interfaz y no se registra. Lo único que se guarda, y
+//! cifrado, son las cookies que el navegador olvidaría al cerrarse.
 use crate::{cdp, Result};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -53,9 +54,32 @@ async fn run(site: &Webview, call: &str) -> Result<Value> {
     }
 }
 
+async fn read_cookies(site: &Webview) -> Result<Vec<Value>> {
+    let mut all = cdp::call(site, "Network.getAllCookies", json!({})).await?;
+    Ok(serde_json::from_value(all["cookies"].take()).unwrap_or_default())
+}
+
+/// Devuelve cuántas no se pudieron escribir.
+pub async fn write_cookies(site: &Webview, cookies: Vec<Value>) -> usize {
+    if cdp::call(site, "Network.setCookies", json!({"cookies": cookies})).await.is_ok() {
+        return 0;
+    }
+    // Una sola cookie inválida hace fallar el lote: se escriben de una en una.
+    let mut failed = 0;
+    for c in cookies {
+        failed += usize::from(cdp::call(site, "Network.setCookies", json!({"cookies": [c]})).await.is_err());
+    }
+    failed
+}
+
+/// Cookies sin caducidad: el navegador las olvida al cerrarse, aunque la sesión siga viva.
+pub async fn temporary(site: &Webview) -> Result<Vec<Value>> {
+    let all = read_cookies(site).await?;
+    Ok(all.into_iter().filter(|c| c["session"] == true).map(cookie).collect())
+}
+
 pub async fn export(site: &Webview) -> Result<Session> {
-    let cookies = cdp::call(site, "Network.getAllCookies", json!({})).await?;
-    let cookies = cookies["cookies"].as_array().cloned().unwrap_or_default().into_iter().map(cookie).collect();
+    let cookies = read_cookies(site).await?.into_iter().map(cookie).collect();
     let mut session = Session { cookies, data: None, lost: vec![] };
     let page = cdp::call(site, "Page.getFrameTree", json!({})).await?;
     if page["frameTree"]["frame"]["url"].as_str().is_some_and(|u| u.starts_with("http")) {
@@ -69,15 +93,9 @@ pub async fn export(site: &Webview) -> Result<Session> {
 /// Escribe la sesión en un perfil nuevo. Devuelve lo que no se pudo copiar.
 pub async fn import(site: &Webview, session: Session) -> Vec<String> {
     let mut lost = session.lost;
-    if cdp::call(site, "Network.setCookies", json!({"cookies": session.cookies})).await.is_err() {
-        // Una sola cookie inválida hace fallar el lote: se escriben de una en una.
-        let mut failed = 0;
-        for c in session.cookies {
-            failed += u32::from(cdp::call(site, "Network.setCookies", json!({"cookies": [c]})).await.is_err());
-        }
-        if failed > 0 {
-            lost.push(format!("{failed} cookies"));
-        }
+    let failed = write_cookies(site, session.cookies).await;
+    if failed > 0 {
+        lost.push(format!("{failed} cookies"));
     }
     if let Some(data) = session.data {
         match write_data(site, &data).await {

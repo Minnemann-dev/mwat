@@ -98,7 +98,7 @@ impl Place {
         self.state.lock().unwrap().home
     }
 
-    /// Ancho de lo que se ve, para abrir un clon al lado.
+    /// Área útil de la pantalla donde está.
     pub fn work(&self) -> Area {
         work_area(self.home().unwrap_or_default())
     }

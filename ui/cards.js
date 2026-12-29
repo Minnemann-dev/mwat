@@ -13,7 +13,7 @@ export const weight = (n) => (n < 1000 ? `${Math.round(n)} B` : n < 1e6 ? `${num
 /** Grupo de botones con una sola opción elegida. */
 function picker(id, choose) {
   const group = $(id);
-  for (const b of group.children) { b.type = "button"; b.setAttribute("role", "radio"); b.onclick = () => choose(b.dataset.value); }
+  for (const b of group.children) { b.type = "button"; b.setAttribute("role", "radio"); b.onclick = () => b.getAttribute("aria-checked") !== "true" && choose(b.dataset.value); }
   return (value) => { for (const b of group.children) b.setAttribute("aria-checked", b.dataset.value === value); };
 }
 
@@ -41,7 +41,7 @@ export function mountCards(app, act, layout) {
   };
 
   // Condiciones
-  const mode = picker("mode", (v) => act.full());
+  const mode = picker("mode", () => act.full());
   const network = picker("network", (v) => act.network(v));
   $("watch").onclick = act.watch;
   $("on-top").onchange = (e) => act.onTop(e.target.checked);

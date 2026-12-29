@@ -13,6 +13,7 @@ mod place;
 mod session;
 mod shape;
 mod store;
+mod vault;
 mod watcher;
 
 use instance::App;
