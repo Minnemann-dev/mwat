@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prueba MovilView</title>
+<style>
+body { margin: 0; font: 16px system-ui; background: #12355b; color: #fff; min-height: 100vh; }
+main { padding: calc(20px + env(safe-area-inset-top)) 20px 20px; }
+pre { background: #0003; padding: 12px; border-radius: 10px; white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+button, a { display: block; width: 100%; box-sizing: border-box; padding: 14px; margin: 8px 0; border: 0; border-radius: 10px; background: #ffd166; color: #222; font: inherit; text-align: center; }
+</style>
+</head>
+<body><main><h1>Página de prueba</h1><pre id="info"></pre>
+<button id="post">POST</button><a href="/?otra" target="_blank">Enlace en pestaña nueva</a></main>
+<script>
+const info = () => ({ innerWidth, innerHeight, screen: `${screen.width}x${screen.height}`, dpr: devicePixelRatio, touch: "ontouchstart" in window, puntos: navigator.maxTouchPoints, orientacion: screen.orientation.type, plataforma: navigator.platform, ua: navigator.userAgent });
+const show = () => (document.getElementById("info").textContent = JSON.stringify(info(), null, 1));
+show(); addEventListener("resize", show);
+localStorage.setItem("tema", "oscuro"); sessionStorage.setItem("paso", "2");
+console.log("hola", { a: 1, lista: [1, 2] }); console.warn("aviso"); console.error("<b>error</b> de prueba");
+const post = () => fetch("/api/echo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ texto: "it's" }) });
+document.getElementById("post").onclick = post;
+for (const p of ["ok", "nada", "error", "redirect?x=1"]) fetch("/api/" + p);
+post();
+setTimeout(() => { throw new Error("excepción de prueba"); }, 50);
+</script></body></html>
