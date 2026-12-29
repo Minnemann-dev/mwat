@@ -22,6 +22,7 @@ http.createServer(async (req, res) => {
     case "/cuenta": return html("cuenta.html");
     case "/carga": return html("carga.html");
     case "/permisos": return html("permisos.html");
+    case "/controles": return html("controles.html");
     case "/aviso": return send(200, "text/html; charset=utf-8", "<title>Aviso</title><script>alert('Bienvenido')</script><h1>Hola</h1>");
     case "/entrar": return json(200, { ok: true }, { "set-cookie": [`cuenta=${url.searchParams.get("quien")}; HttpOnly; SameSite=Lax; Path=/`, "recordar=si; Max-Age=86400; Path=/cuenta"] });
     case "/api/yo": return account in NAMES ? json(200, { nombre: NAMES[account] }) : json(401, { error: "sin sesión" });

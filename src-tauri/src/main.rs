@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
+mod agent;
 mod cdp;
 mod commands;
 mod devices;
@@ -9,8 +10,10 @@ mod glass;
 mod inspector;
 mod instance;
 mod keys;
+mod mcp;
 mod perf;
 mod permissions;
+mod pipe;
 mod place;
 mod session;
 mod shape;
@@ -26,7 +29,7 @@ type Result<T> = std::result::Result<T, String>;
 
 /// Abre el teléfono principal o lo trae al frente.
 async fn launch(app: AppHandle) {
-    if let Err(e) = instance::open(&app, store::MAIN, None).await {
+    if let Err(e) = instance::open(&app, store::MAIN, None, single::Quiet::asked()).await {
         instance::complain(e).await;
         if app.windows().is_empty() {
             app.exit(1);
@@ -37,6 +40,7 @@ async fn launch(app: AppHandle) {
 fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     app.manage(App::new(&handle));
+    agent::serve(handle.clone(), handle.state::<App>().home.clone());
     tauri::async_runtime::spawn(launch(handle.clone()));
     let other = handle.clone();
     single::listen(move || {
@@ -63,6 +67,10 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "mcp") {
+        mcp::run(&args[1..]);
+    }
     match single::first() {
         Ok(true) => {}
         Ok(false) => return,

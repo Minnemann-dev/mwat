@@ -125,7 +125,7 @@ pub fn focus(me: Me, site: bool) -> Result<()> {
 #[tauri::command]
 pub fn answer_dialog(me: Me, reply: Reply) -> Result<()> {
     dialogs::answer(&me.id, &reply).map_err(text)?;
-    me.emit("dialog", dialogs::current(&me.id));
+    me.asks(dialogs::current(&me.id));
     Ok(())
 }
 
@@ -211,6 +211,7 @@ pub struct View {
 #[tauri::command]
 pub async fn apply_view(me: Me, view: View) -> Result<()> {
     let site = me.site()?;
+    me.agent.scaled(view.zoom);
     let (kind, angle) = if view.landscape { ("landscapePrimary", 90) } else { ("portraitPrimary", 0) };
     let metrics = json!({
         "width": view.width, "height": view.height, "deviceScaleFactor": view.dpr,
@@ -269,23 +270,30 @@ pub async fn navigate(me: Me, address: String) -> Result<String> {
 
 #[tauri::command]
 pub async fn history_go(me: Me, delta: i64) -> Result<()> {
-    let site = me.site()?;
-    me.dismiss_dialog();
+    step(&me, delta).await.map(drop)
+}
+
+/// Avanza o retrocede. Devuelve si había adónde ir.
+pub async fn step(phone: &Phone, delta: i64) -> Result<bool> {
+    let site = phone.site()?;
+    phone.dismiss_dialog();
     let history = cdp::call(&site, "Page.getNavigationHistory", json!({})).await?;
     let index = history["currentIndex"].as_i64().unwrap_or(0) + delta;
-    let Some(entry) = usize::try_from(index).ok().and_then(|i| history["entries"].get(i)) else {
-        return Ok(());
-    };
-    if entry["url"].as_str().is_some_and(|u| u.starts_with("http") && !session::is_blank(u)) {
-        cdp::call(&site, "Page.navigateToHistoryEntry", json!({"entryId": entry["id"]})).await?;
-    }
-    Ok(())
+    let entry = usize::try_from(index).ok().and_then(|i| history["entries"].get(i));
+    let entry = entry.filter(|e| e["url"].as_str().is_some_and(|u| u.starts_with("http") && !session::is_blank(u)));
+    let Some(entry) = entry else { return Ok(false) };
+    cdp::call(&site, "Page.navigateToHistoryEntry", json!({"entryId": entry["id"]})).await?;
+    Ok(true)
 }
 
 #[tauri::command]
 pub async fn reload(me: Me, hard: bool) -> Result<()> {
-    me.dismiss_dialog();
-    cdp::call(&me.site()?, "Page.reload", json!({"ignoreCache": hard})).await?;
+    refresh(&me, hard).await
+}
+
+pub async fn refresh(phone: &Phone, hard: bool) -> Result<()> {
+    phone.dismiss_dialog();
+    cdp::call(&phone.site()?, "Page.reload", json!({"ignoreCache": hard})).await?;
     Ok(())
 }
 
@@ -344,24 +352,33 @@ pub fn watch_stop(me: Me) {
     *me.watching.lock().unwrap() = None;
 }
 
-/// Lo que solo sabe la página: cuándo se vio el contenido.
+/// Lo que solo sabe la página: cuándo se vio el contenido, cuánto se movió y cuánto estuvo trabada.
 const VITALS: &str = r#"(async () => {
   const page = performance.getEntriesByType("navigation")[0];
-  const lcp = await new Promise((ok) => {
-    try {
-      new PerformanceObserver((list, self) => { self.disconnect(); ok(list.getEntries().at(-1)?.startTime); })
-        .observe({ type: "largest-contentful-paint", buffered: true });
-    } catch { ok(); }
-    setTimeout(ok, 80);
+  const past = (type) => new Promise((ok) => {
+    try { new PerformanceObserver((list, self) => { self.disconnect(); ok(list.getEntries()); }).observe({ type, buffered: true }); } catch { ok([]); }
+    setTimeout(ok, 80, []);
   });
-  return { origin: performance.timeOrigin, lcp, ttfb: page?.responseStart,
-    fcp: performance.getEntriesByName("first-contentful-paint")[0]?.startTime };
+  const [paints, shifts, tasks] = await Promise.all(["largest-contentful-paint", "layout-shift", "longtask"].map(past));
+  // El CLS es la peor ráfaga: movimientos a menos de 1 s entre sí, hasta 5 s.
+  let cls = 0, sum = 0, first = 0, last = -Infinity;
+  for (const s of shifts) {
+    if (s.hadRecentInput) continue;
+    if (s.startTime - last > 1000 || s.startTime - first > 5000) { sum = 0; first = s.startTime; }
+    sum += s.value; last = s.startTime; cls = Math.max(cls, sum);
+  }
+  return { origin: performance.timeOrigin, lcp: paints.at(-1)?.startTime, ttfb: page?.responseStart, cls,
+    blocked: tasks.reduce((n, t) => n + t.duration - 50, 0), fcp: performance.getEntriesByName("first-contentful-paint")[0]?.startTime };
 })()"#;
 
 #[tauri::command]
 pub async fn perf(me: Me) -> Result<Value> {
-    let vitals = run_js(&me, VITALS, true).await?["result"]["value"].take();
-    let summary = me.perf.lock().unwrap().summary(vitals["origin"].as_f64());
+    measure(&me).await
+}
+
+pub async fn measure(phone: &Phone) -> Result<Value> {
+    let vitals = run_js(phone, VITALS, true).await?["result"]["value"].take();
+    let summary = phone.perf.lock().unwrap().summary(vitals["origin"].as_f64());
     Ok(json!({"vitals": vitals, "summary": summary}))
 }
 
@@ -402,29 +419,34 @@ fn beside((x, y): Point, width: i32, work: Area, taken: &[Point]) -> Point {
 
 #[tauri::command]
 pub async fn clone_phone(me: Me, name: String, tone: String, session: bool, width: i32) -> Result<()> {
+    duplicate(&me, name, tone, session, width, false).await.map(drop)
+}
+
+/// Abre un clon al lado y devuelve su identificador. `quiet` no le da el foco.
+pub async fn duplicate(phone: &Phone, name: String, tone: String, session: bool, width: i32, quiet: bool) -> Result<String> {
     let name = clean(&name)?;
-    let import = if session { Some(session::export(&me.site()?, &me.id).await?) } else { None };
+    let import = if session { Some(session::export(&phone.site()?, &phone.id).await?) } else { None };
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let state = me.state();
-    let center = me.place.home().map(|home| beside(home, width, me.place.work(), &state.homes()));
-    let record = Record { id: id.clone(), name, tone, center, ..me.record() };
+    let state = phone.state();
+    let center = phone.place.home().map(|home| beside(home, width, phone.place.work(), &state.homes()));
+    let record = Record { id: id.clone(), name, tone, center, ..phone.record() };
     state.store.lock().unwrap().edit(|d| d.phones.push(record));
     // Primero en disco: un perfil que no esté anotado no se podría borrar después.
     state.flush()?;
-    if let Err(e) = open(&me.app, &id, import).await {
-        delete_phone(me.app.clone(), id).await?;
+    if let Err(e) = open(&phone.app, &id, import, quiet).await {
+        delete_phone(phone.app.clone(), id).await?;
         return Err(e);
     }
-    let folder = me.watching.lock().unwrap().as_ref().map(|(path, _)| path.clone());
+    let folder = phone.watching.lock().unwrap().as_ref().map(|(path, _)| path.clone());
     if let (Some(folder), Some(copy)) = (folder, state.phone(&id)) {
         copy.watch(folder)?;
     }
-    Ok(())
+    Ok(id)
 }
 
 #[tauri::command]
 pub async fn open_phone(app: AppHandle, id: String) -> Result<()> {
-    open(&app, &id, None).await
+    open(&app, &id, None, false).await
 }
 
 #[tauri::command]
@@ -549,7 +571,7 @@ pub async fn response_body(me: Me, key: u64) -> Result<Value> {
     cdp::call(&me.site()?, "Network.getResponseBody", json!({"requestId": id})).await
 }
 
-async fn with_body(phone: &Phone, key: u64) -> Result<Entry> {
+pub async fn with_body(phone: &Phone, key: u64) -> Result<Entry> {
     let mut e = entry(phone, key)?;
     if e.has_body && e.post_data.is_none() {
         let params = json!({"requestId": e.request_id});
@@ -595,10 +617,15 @@ pub async fn evaluate(me: Me, code: String) -> Result<()> {
 
 #[tauri::command]
 pub async fn storage(me: Me) -> Result<Value> {
-    let cookies = cdp::call(&me.site()?, "Network.getCookies", json!({})).await?;
+    stored(&me).await
+}
+
+/// Cookies y datos que guardó el sitio abierto.
+pub async fn stored(phone: &Phone) -> Result<Value> {
+    let cookies = cdp::call(&phone.site()?, "Network.getCookies", json!({})).await?;
     let read = |name: &str| format!("(() => {{ try {{ return Object.entries({name}) }} catch {{ return [] }} }})()");
-    let local = run_js(&me, &read("localStorage"), true).await?;
-    let session = run_js(&me, &read("sessionStorage"), true).await?;
+    let local = run_js(phone, &read("localStorage"), true).await?;
+    let session = run_js(phone, &read("sessionStorage"), true).await?;
     Ok(json!({
         "cookies": cookies["cookies"],
         "local": local["result"]["value"],

@@ -135,8 +135,13 @@ async fn write_data(site: &Webview, data: &Value) -> Result<Vec<String>> {
     Err("la página de copia no cargó".into())
 }
 
-/// Responde a la petición de la página vacía sin salir a la red.
-pub async fn fulfill(site: &Webview, request: Value) {
+/// Responde a la petición de la página vacía sin salir a la red. Las demás siguen su camino.
+pub async fn fulfill(site: &Webview, p: &Value) {
+    let request = p["requestId"].clone();
+    if !p["request"]["url"].as_str().is_some_and(is_blank) {
+        let _ = cdp::call(site, "Fetch.continueRequest", json!({"requestId": request})).await;
+        return;
+    }
     let body = base64::engine::general_purpose::STANDARD.encode("<!doctype html><title></title>");
     let response = json!({
         "requestId": request, "responseCode": 200, "body": body,

@@ -1,6 +1,6 @@
 // El teléfono: estado, posición de todo, navegación y lo que se muestra en su pantalla.
 import { cutoutSvg, frameSvg, geometry } from "./frame.js";
-import { applyLook, el, icon, isDark, paintIcons, PREFS, system } from "./look.js";
+import { applyLook, el, icon, isDark, nextTone, paintIcons, PREFS, system } from "./look.js";
 import { bounds, fitScale, grow, MARGIN, plan, windowSize } from "./plan.js";
 import { mountCards } from "./cards.js";
 import * as sheets from "./sheets.js";
@@ -386,12 +386,12 @@ async function decide(kind, state) {
   await readPermits();
   if (!kind) showPermits();
 }
+/** Si el navegador deja que la página pida ubicación, cámara y demás. */
+const isSecure = (url) => { try { const { protocol, hostname } = new URL(url); return protocol === "https:" || /^(.+\.)?localhost$|^127\.|^\[::1\]$/.test(hostname); } catch { return null; } };
 function showPermits() {
   if (!app.loaded) return say("Abre primero una página", true);
-  const { protocol, hostname } = new URL(app.url);
-  const secure = protocol === "https:" || /^(.+\.)?localhost$|^127\.|^\[::1\]$/.test(hostname);
   return show("permissions", {
-    host: hostOf(app.url), secure, decisions: app.permits, gps: app.view.gps, decide: attempt(decide), locate: attempt(locate),
+    host: hostOf(app.url), secure: isSecure(app.url), decisions: app.permits, gps: app.view.gps, decide: attempt(decide), locate: attempt(locate),
     reload: async () => { await hide(); actions.reload(); },
   });
 }
@@ -460,11 +460,12 @@ export async function compose() {
   return canvas;
 }
 
+const stamp = () => new Date().toLocaleString("sv").replace(/[ :]/g, "-");
+const png = (canvas) => canvas.toDataURL("image/png").split(",")[1];
+
 async function capture() {
   if (!app.loaded) return say("Abre primero una página", true);
-  const canvas = await compose();
-  const stamp = new Date().toLocaleString("sv").replace(/[ :]/g, "-");
-  const path = await invoke("save_png", { data: canvas.toDataURL("image/png").split(",")[1], name: `${current().id}-${stamp}.png` });
+  const path = await invoke("save_png", { data: png(await compose()), name: `${current().id}-${stamp()}.png` });
   if (path) say(`Captura guardada: ${path.split(/[\\/]/).pop()}`);
 }
 
@@ -543,6 +544,61 @@ addEventListener("contextmenu", (e) => {
   if (e.target.closest("#phone")) toggle();
 });
 
+// --- Control por IA ----------------------------------------------------------
+
+/** Lo que `agent` pide a la interfaz. A diferencia de `actions`, los fallos llegan a quien llama. */
+const control = {
+  state() {
+    const { id, name, width, height, dpr } = current();
+    const { landscape, full, gps } = app.view;
+    const { site } = geometry(current(), landscape, full);
+    return {
+      device: { id, name, width, height, dpr }, landscape, full, gps, area: [site.w, site.h], dark: isDark(app.prefs), network: app.network, watching: app.watching,
+      loaded: app.loaded, secure: isSecure(app.url), nextTone: nextTone(app.phones), wide: px($("phone").offsetWidth),
+    };
+  },
+  /** Deja el sitio a la vista. Devuelve si hay una página abierta. */
+  async ready() {
+    while (rotating) await sleep(20);
+    if (sheet && app.loaded) await hide();
+    await running;
+    return app.loaded;
+  },
+  go,
+  locate,
+  permits: readPermits,
+  stamp,
+  /** La página con su teléfono, a tamaño completo y reducida. */
+  async portrait() {
+    const full = await compose();
+    const small = document.createElement("canvas");
+    small.width = Math.round(full.width / current().dpr);
+    small.height = Math.round(full.height / current().dpr);
+    const c = small.getContext("2d");
+    c.imageSmoothingQuality = "high";
+    c.drawImage(full, 0, 0, small.width, small.height);
+    return { full: png(full), small: png(small) };
+  },
+  /** Cambia solo lo que se pide. Devuelve si hubo que recargar la página. */
+  async configure({ device, width, height, dpr, landscape, full, theme, network, zoom, onTop, cards: open, watching }) {
+    while (rotating) await sleep(20);
+    const given = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null));
+    const before = JSON.stringify(current());
+    if (theme) { app.prefs.theme = theme; savePrefs(); restyle(); }
+    if (width || height || dpr) app.view.custom = { ...app.view.custom, ...given({ width, height, dpr }) };
+    app.devices[app.devices.length - 1] = customDevice();
+    if (watching !== null) app.watching = watching?.[0] ?? null;
+    if (onTop != null) app.onTop = onTop;
+    if (network) { await invoke("set_network", { profile: network }); app.network = network; }
+    await set(given({ device, full, zoom }));
+    if (landscape != null && landscape !== app.view.landscape) await rotate();
+    if (open != null) await toggle(open);
+    if (!app.loaded || before === JSON.stringify(current())) return false;
+    await invoke("reload", { hard: false });
+    return true;
+  },
+};
+
 // --- Cambios que llegan de fuera ---------------------------------------------
 
 function restyle() {
@@ -575,3 +631,5 @@ await layout();
 if (app.view.gps.mode !== "real") await locate(app.view.gps);
 if (start.record.address) await go(start.record.address).catch(() => showAddress());
 if (start.lost.length) say(`No se pudo copiar: ${start.lost.join(", ")}`, true);
+// Quien maneje la app desde fuera espera a que exista: antes, el arranque pisaría lo que pida.
+globalThis.mwat = control;

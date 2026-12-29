@@ -5,9 +5,10 @@
 use windows::{
     core::{Result, HSTRING},
     Win32::{
-        Foundation::{ERROR_TIMEOUT, HANDLE, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        Foundation::{CloseHandle, ERROR_TIMEOUT, HANDLE, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT},
         System::Threading::{
-            CreateEventW, CreateMutexW, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
+            CreateEventW, CreateMutexW, OpenEventW, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
+            SYNCHRONIZATION_SYNCHRONIZE,
         },
         UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY},
     },
@@ -47,6 +48,28 @@ fn wait() -> Result<bool> {
         }
     }
     Err(ERROR_TIMEOUT.to_hresult().into())
+}
+
+/// Mientras exista, la app se abre sin quitar el foco: la pidió una IA y no el usuario.
+pub struct Quiet(HANDLE);
+
+// Un identificador de Windows sirve desde cualquier hilo.
+unsafe impl Send for Quiet {}
+
+impl Quiet {
+    pub fn new() -> Option<Self> {
+        unsafe { CreateEventW(None, true, false, &name("discreto")) }.ok().map(Self)
+    }
+
+    pub fn asked() -> bool {
+        unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, &name("discreto")) }.map(Self).is_ok()
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
 }
 
 /// Atiende a las copias que se abran después. `open` no debe volver si el programa está terminando.

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controles</title>
+<style>
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 16px system-ui; color: #223; background: #f7f7fa; }
+  header { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; padding: 12px 16px; background: #fff; border-bottom: 1px solid #ddd; }
+  section { padding: 16px; border-bottom: 1px solid #ddd; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  label { display: block; margin: 8px 0; }
+  input:not([type=checkbox], [type=radio], [type=range]), select, textarea, [contenteditable] { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 10px; font: inherit; border: 1px solid #aab; border-radius: 8px; background: #fff; }
+  button { min-height: 44px; padding: 0 16px; font: inherit; border: 1px solid #aab; border-radius: 8px; background: #fff; }
+  .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .switch i { display: inline-block; width: 40px; height: 24px; border-radius: 12px; background: #ccc; vertical-align: middle; }
+  .switch input:checked + i { background: #2a7; }
+  .card { cursor: pointer; padding: 12px; margin: 8px 0; background: #fff; border-radius: 8px; }
+  .row { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; }
+  .row div { flex: 0 0 240px; height: 90px; scroll-snap-align: start; background: #cde; border-radius: 8px; padding: 10px; box-sizing: border-box; }
+  .inner { height: 140px; overflow-y: auto; background: #fff; border: 1px solid #ccc; }
+  .inner p { margin: 0; padding: 12px; border-bottom: 1px solid #eee; }
+  #rail { position: relative; height: 44px; background: #dde; border-radius: 22px; touch-action: none; }
+  #knob { position: absolute; left: 0; width: 44px; height: 44px; border-radius: 50%; background: #46c; }
+  #cookies { position: fixed; bottom: 0; left: 0; right: 0; padding: 16px; background: #223; color: #fff; z-index: 9; }
+  #sheet { position: fixed; left: 0; right: 0; bottom: 0; padding: 20px; background: #fff; box-shadow: 0 -4px 20px #0003; transform: translateY(100%); visibility: hidden; transition: transform .6s, visibility .6s; z-index: 8; }
+  #sheet.on { transform: none; visibility: visible; }
+  iframe { width: 100%; height: 90px; border: 1px solid #aab; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<header><strong>Controles</strong><button id="menu" aria-label="Menú">☰</button></header>
+<section>
+  <h2>Entrar</h2>
+  <form id="login">
+    <label>Correo electrónico <input id="mail" type="email" autocomplete="off"></label>
+    <label>Contraseña <input id="pass" type="password"></label>
+    <label class="switch"><input id="keep" type="checkbox"><i></i> Recordarme</label>
+    <button>Iniciar sesión</button>
+  </form>
+  <p id="answer" role="status"></p>
+</section>
+<section>
+  <h2>Datos</h2>
+  <label>País <select id="country"><option value="">Elige uno</option><option value="cl">Chile</option><option value="ar">Argentina</option><option value="xx" disabled>Atlántida</option></select></label>
+  <label>Nacimiento <input id="born" type="date"></label>
+  <label>Volumen <input id="volume" type="range" min="0" max="10" value="2"></label>
+  <label>Comentario <textarea id="note">Hola</textarea></label>
+  <div id="rich" contenteditable role="textbox" aria-label="Biografía">Texto <b>previo</b></div>
+  <label><input type="radio" name="plan" value="gratis"> Gratis</label>
+  <label><input type="radio" name="plan" value="pro"> Pro</label>
+  <label>Solo lectura <input id="fixed" value="fijo" readonly></label>
+  <button id="off" disabled>Desactivado</button>
+</section>
+<section>
+  <h2>Tarjetas</h2>
+  <div class="card" onclick="log('tarjeta ' + this.dataset.id)" data-id="1"><b>Café</b> <small>$2.500</small></div>
+  <div class="card" onclick="log('tarjeta ' + this.dataset.id)" data-id="2"><b>Té</b> <small>$1.800</small></div>
+  <p>Ana <button onclick="log('editar Ana')">Editar</button></p>
+  <p>Luis <button onclick="log('editar Luis')">Editar</button></p>
+  <a href="#ancla" onclick="log('enlace')"><div>Enlace con bloque</div></a>
+  <button id="double">Doble toque</button>
+  <button id="long">Pulsación larga</button>
+</section>
+<section>
+  <h2>Desplazar</h2>
+  <div class="row" id="row"><div>Uno</div><div>Dos</div><div>Tres</div><div>Cuatro</div></div>
+  <div class="inner" id="inner" aria-label="Lista interna" role="region"></div>
+  <div id="map" style="height: 120px; background: #cec; border-radius: 8px">Mapa ×<output>1.00</output></div>
+  <p>Control propio</p>
+  <div id="rail"><div id="knob" role="slider" aria-label="Brillo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"></div></div>
+</section>
+<section>
+  <h2>Archivos y avisos</h2>
+  <input id="photo" type="file" accept="image/*" hidden><button onclick="photo.click()">Subir foto</button>
+  <label>Adjuntos <input id="docs" type="file" multiple></label>
+  <button onclick="alert('Listo'); log('alerta cerrada')">Alerta</button>
+  <button onclick="log(confirm('¿Seguro?') ? 'sí' : 'no')">Confirmar</button>
+  <button onclick="log('se llama ' + prompt('¿Tu nombre?', 'Nadie'))">Preguntar</button>
+  <button onclick="document.getElementById('sheet').classList.add('on')">Abrir panel</button>
+  <button onclick="noExiste()">Romper</button>
+  <button onclick="fetch('/api/error')">API con error</button>
+</section>
+<section>
+  <h2>Por dentro</h2>
+  <x-counter></x-counter>
+  <iframe id="same" title="Mismo sitio" srcdoc="<button onclick=&quot;parent.log('marco')&quot;>Botón del marco</button> <input aria-label='Campo del marco'>"></iframe>
+  <iframe id="other" title="Otro sitio" loading="eager"></iframe>
+</section>
+<section style="height: 900px"><h2>Relleno</h2></section>
+<section><h2>Final</h2><button onclick="log('final')">Botón del final</button></section>
+<div id="sheet"><p>Panel</p><button onclick="log('panel')">Aceptar panel</button></div>
+<div id="cookies">Usamos cookies <button onclick="this.parentNode.remove()">Aceptar cookies</button></div>
+<script>
+  window.done = [];
+  window.log = (text) => { done.push(text); };
+  const $ = (id) => document.getElementById(id);
+  // Campo controlado: como en React, el valor lo manda el estado y no el campo.
+  let mail = "";
+  $("mail").addEventListener("input", (e) => { mail = e.target.value.toLowerCase(); e.target.value = mail; });
+  $("login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("answer").textContent = "Entrando…";
+    const r = await fetch("/api/echo?ms=300", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer secreto" }, body: JSON.stringify({ mail, largo: $("pass").value.length, keep: $("keep").checked }) });
+    const { recibido } = await r.json();
+    $("answer").textContent = `Hola, ${recibido.mail}`;
+  });
+  $("menu").onclick = () => log("menú");
+  $("double").addEventListener("dblclick", () => log("doble"));
+  $("long").addEventListener("contextmenu", (e) => { e.preventDefault(); log("menú contextual"); });
+  $("long").addEventListener("click", () => log("clic en pulsación"));
+  $("inner").innerHTML = Array.from({ length: 30 }, (_, i) => `<p>Elemento ${i + 1}</p>`).join("");
+  $("knob").addEventListener("pointerdown", (e) => {
+    const start = e.clientX - $("knob").offsetLeft;
+    const move = (e) => {
+      const left = Math.max(0, Math.min($("rail").clientWidth - 44, e.clientX - start));
+      $("knob").style.left = `${left}px`;
+      $("knob").setAttribute("aria-valuenow", Math.round((left / ($("rail").clientWidth - 44)) * 100));
+    };
+    $("knob").setPointerCapture(e.pointerId);
+    $("knob").addEventListener("pointermove", move);
+    $("knob").addEventListener("pointerup", () => $("knob").removeEventListener("pointermove", move), { once: true });
+  });
+  // Como un mapa: se ocupa por su cuenta de los dos dedos.
+  let span = 0, zoom = 1;
+  const apart = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  $("map").addEventListener("touchstart", (e) => { if (e.touches.length === 2) { e.preventDefault(); span = apart(e); } }, { passive: false });
+  $("map").addEventListener("touchmove", (e) => { if (e.touches.length === 2) { e.preventDefault(); $("map").querySelector("output").value = (zoom * apart(e) / span).toFixed(2); } }, { passive: false });
+  $("map").addEventListener("touchend", () => { zoom = Number($("map").querySelector("output").value); });
+  for (const id of ["photo", "docs"]) $(id).addEventListener("change", (e) => log(`${id}: ${[...e.target.files].map((f) => `${f.name} ${f.size}`).join(", ")}`));
+  customElements.define("x-counter", class extends HTMLElement {
+    connectedCallback() {
+      this.attachShadow({ mode: "open" }).innerHTML = `<button>Sumar</button> <output>0</output> <input aria-label="Campo en sombra">`;
+      const [button, output] = this.shadowRoot.children;
+      button.onclick = () => { output.value = Number(output.value) + 1; log(`sombra ${output.value}`); };
+    }
+  });
+  // Otro sitio para el navegador: mismo servidor, distinto nombre.
+  $("other").src = location.origin.replace(/localhost|127\.0\.0\.1/, (h) => (h === "localhost" ? "127.0.0.1" : "localhost")) + "/permisos";
+</script>
+</body>
+</html>

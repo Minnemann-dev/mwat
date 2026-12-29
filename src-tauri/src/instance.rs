@@ -3,7 +3,7 @@
 //! Los webviews se llaman `phone-<id>`, `site-<id>` e `inspector-<id>`. Un comando sabe a qué
 //! teléfono pertenece por el webview que lo llama, nunca por un argumento.
 use crate::{
-    cdp, dialogs, glass,
+    agent, cdp, dialogs, glass,
     inspector::{Change, Inspector},
     keys,
     perf::Perf,
@@ -34,7 +34,11 @@ use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl,
     WebviewWindowBuilder, Window, WindowEvent, Wry,
 };
-use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetForegroundWindow};
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+use windows::{
+    core::Interface,
+    Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetForegroundWindow},
+};
 
 const EVENTS: &[&str] = &[
     "Network.requestWillBeSent",
@@ -53,13 +57,16 @@ const EVENTS: &[&str] = &[
     "Page.frameStoppedLoading",
     "Page.loadEventFired",
     "Page.javascriptDialogClosed",
+    "Page.fileChooserOpened",
     "Fetch.requestPaused",
 ];
 
 pub struct App {
     pub store: Mutex<Store>,
     phones: Mutex<HashMap<String, Arc<Phone>>>,
-    home: PathBuf,
+    pub control: agent::Control,
+    /// Carpeta de datos.
+    pub home: PathBuf,
     /// Mientras se escriben los cambios en disco.
     writing: Mutex<()>,
     /// Carpeta de datos alternativa, para probar sin tocar la del usuario.
@@ -75,6 +82,7 @@ pub struct Phone {
     /// Último user agent simulado, para reponerlo cuando las DevTools lo pisan.
     pub user_agent: Mutex<Value>,
     pub watching: Mutex<Option<(PathBuf, notify::RecommendedWatcher)>>,
+    pub agent: agent::Side,
     /// Sesión por copiar antes de mostrar nada.
     import: Mutex<Option<Session>>,
     /// Últimas cookies sin caducidad guardadas; `None` hasta que se repongan al abrir.
@@ -160,7 +168,7 @@ impl App {
     pub fn new(app: &AppHandle) -> Self {
         let folder = std::env::var_os("MWAT_HOME").map(PathBuf::from);
         let home = folder.clone().or_else(|| app.path().app_local_data_dir().ok()).unwrap_or_default();
-        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), writing: Default::default(), home, folder }
+        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), control: Default::default(), writing: Default::default(), home, folder }
     }
 
     /// Dónde se guardan las cookies sin caducidad de un teléfono.
@@ -230,6 +238,11 @@ impl Phone {
         }
     }
 
+    /// Si aún no aparece la página con la que se abrió. Tampoco cuenta si no se pudo abrir.
+    pub fn waiting_first(&self) -> bool {
+        self.fresh.load(SeqCst) && !self.record().address.is_empty() && self.failure.lock().unwrap().is_empty()
+    }
+
     pub fn state(&self) -> tauri::State<'_, App> {
         self.app.state()
     }
@@ -255,6 +268,26 @@ impl Phone {
                 Change::Console(c) => self.app.emit_to(to.as_str(), "console", c),
             };
         }
+    }
+
+    /// La página pregunta algo, o `null` si ya no.
+    pub fn asks(&self, question: Value) {
+        self.agent.asks(&question);
+        self.emit("dialog", question);
+    }
+
+    /// Responde a la pregunta que está a la vista.
+    pub async fn reply(self: &Arc<Self>, reply: dialogs::Reply) -> Result<()> {
+        let (tx, mut rx) = tauri::async_runtime::channel(1);
+        let phone = self.clone();
+        self.app
+            .run_on_main_thread(move || {
+                let result = dialogs::answer(&phone.id, &reply).map_err(text);
+                phone.asks(dialogs::current(&phone.id));
+                let _ = tx.try_send(result);
+            })
+            .map_err(text)?;
+        rx.recv().await.unwrap_or_else(|| Err("El visor se cerró".into()))
     }
 
     /// Descarta el aviso que tenga abierto la página: mientras espera, no puede recargarse ni
@@ -305,10 +338,12 @@ impl Phone {
                     let id = frame["id"].as_str().unwrap_or_default();
                     *self.main_frame.lock().unwrap() = id.into();
                     self.inspector.lock().unwrap().set_main_frame(id);
-                    if let Some(url) = frame["unreachableUrl"].as_str() {
-                        self.emit("unreachable", json!({"url": url, "reason": *self.failure.lock().unwrap()}));
+                    let failed = frame["unreachableUrl"].as_str().map(|url| (url.to_string(), self.failure.lock().unwrap().clone()));
+                    if let Some((url, reason)) = &failed {
+                        self.emit("unreachable", json!({"url": url, "reason": reason}));
                     }
                     self.moved_to(&frame["url"]);
+                    self.agent.arrived(true, failed);
                     let real = frame["url"].as_str().is_some_and(|u| u.starts_with("http") && !session::is_blank(u));
                     if real && self.fresh.swap(false, SeqCst) {
                         // «Atrás» no debe volver a las páginas vacías del arranque.
@@ -319,9 +354,16 @@ impl Phone {
                     }
                 }
             }
-            "Page.navigatedWithinDocument" if is_main => self.moved_to(&p["url"]),
-            "Page.frameStartedLoading" if is_main => self.emit("loading", true),
+            "Page.navigatedWithinDocument" if is_main => {
+                self.moved_to(&p["url"]);
+                self.agent.arrived(false, None);
+            }
+            "Page.frameStartedLoading" if is_main => {
+                self.agent.loading(true);
+                self.emit("loading", true);
+            }
             "Page.frameStoppedLoading" if is_main => {
+                self.agent.loading(false);
                 self.emit("loading", false);
                 self.later(|p| async move {
                     p.restore_user_agent().await;
@@ -331,10 +373,11 @@ impl Phone {
             // También se cierra solo, por ejemplo al recargar.
             "Page.javascriptDialogClosed" => {
                 dialogs::script_closed(&self.id);
-                self.emit("dialog", dialogs::current(&self.id));
+                self.asks(dialogs::current(&self.id));
             }
+            "Page.fileChooserOpened" => self.agent.chooser(&p),
             "Fetch.requestPaused" => self.later(|phone| async move {
-                session::fulfill(&phone.site()?, p["requestId"].clone()).await;
+                session::fulfill(&phone.site()?, &p).await;
                 Ok(())
             }),
             _ => {
@@ -343,6 +386,7 @@ impl Phone {
                 }
                 self.perf.lock().unwrap().handle(event, &p, &main_frame);
                 let changes = self.inspector.lock().unwrap().handle(event, &p);
+                self.agent.note(&changes);
                 self.publish(changes);
             }
         }
@@ -384,8 +428,14 @@ impl Phone {
         let phone = self.clone();
         cdp::subscribe(&site, EVENTS, move |event, p| phone.on_cdp(event, p)).map_err(text)?;
         cdp::trust_local(&site).map_err(text)?;
+        site.with_webview(|wv| {
+            // Tauri desactiva la ampliación con dos dedos, que un teléfono sí tiene.
+            let settings = unsafe { wv.controller().CoreWebView2().and_then(|c| c.Settings()) };
+            let _ = settings.and_then(|s| s.cast::<ICoreWebView2Settings5>()).and_then(|s| unsafe { s.SetIsPinchZoomEnabled(true) });
+        })
+        .map_err(text)?;
         let phone = self.clone();
-        dialogs::listen(&site, self.id.clone(), move |question| phone.emit("dialog", question)).map_err(text)?;
+        dialogs::listen(&site, self.id.clone(), move |question| phone.asks(question)).map_err(text)?;
         let phone = self.clone();
         keys::listen(&site, move |name| phone.emit("action", name)).map_err(text)?;
         for domain in ["Page", "Network", "Runtime", "Log"] {
@@ -473,8 +523,9 @@ pub fn come_forward(app: &AppHandle) {
 }
 
 /// Abre un teléfono o, si ya está abierto, lo trae al frente. Si se está cerrando, espera a que
-/// termine; cuando con él termina también el programa, no vuelve.
-pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<()> {
+/// termine; cuando con él termina también el programa, no vuelve. `quiet` no quita el foco a lo que
+/// el usuario esté haciendo.
+pub async fn open(app: &AppHandle, id: &str, import: Option<Session>, quiet: bool) -> Result<()> {
     let state = app.state::<App>();
     while state.leaving(id) {
         pause(20).await;
@@ -484,7 +535,7 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<
     let phone = {
         let mut phones = state.phones.lock().unwrap();
         if phones.contains_key(id) {
-            if let Some(window) = app.get_window(&label) {
+            if let (Some(window), false) = (app.get_window(&label), quiet) {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
@@ -498,6 +549,7 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<
             perf: Default::default(),
             user_agent: Default::default(),
             watching: Default::default(),
+            agent: Default::default(),
             import: Mutex::new(import),
             kept: Default::default(),
             main_frame: Default::default(),
@@ -518,6 +570,7 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<
             .resizable(false)
             .maximizable(false)
             .always_on_top(record.on_top)
+            .focused(!quiet)
             .inner_size(400.0, 400.0)
             // Sin esto Windows no deja que la ventana, casi toda invisible, supere la pantalla.
             .max_inner_size(16000.0, 16000.0);

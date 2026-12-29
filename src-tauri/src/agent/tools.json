@@ -1,0 +1,467 @@
+[
+  {
+    "name": "phones",
+    "title": "List phones",
+    "description": "List the phones in MWAT (the main one and its clones): whether each is open, its device, conditions and page.",
+    "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "open_phone",
+    "title": "Open a phone",
+    "description": "Open a phone that is closed, optionally at a URL. Other tools open the phone they need by themselves, so this is only useful to start several at once.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "url": { "type": "string", "description": "Page to open. A port such as 3000 means localhost." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "clone_phone",
+    "title": "Clone a phone",
+    "description": "Open another phone next to an existing one, to use several accounts at the same time. With session true it starts signed in like the original (copies cookies, storage and permissions); with false it starts empty, like a new phone. Clones stay in the user's list with their session, so delete the ones you made when you finish unless the user wants them.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone to copy. Default: the main one." },
+        "name": { "type": "string", "description": "Name of the new phone, up to 40 characters, such as \"Admin\"." },
+        "session": { "type": "boolean", "description": "Whether to copy the session." },
+        "tone": { "type": "string", "description": "Accent color: neutral, blue, teal, green, amber, orange, pink, violet or #rrggbb. Default: one not in use." },
+        "url": { "type": "string", "description": "Page to open. Default: the same as the original." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot." }
+      },
+      "required": ["name", "session"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "close_phone",
+    "title": "Close a phone",
+    "description": "Close a phone's window, keeping its session. Closing the last one quits MWAT.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "phone": { "type": "string", "description": "Phone name. Default: the main one." } },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "delete_phone",
+    "title": "Delete a clone",
+    "description": "Delete a clone and its session for good. Only delete phones you created, or that the user asked you to delete.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "phone": { "type": "string", "description": "Phone name." } },
+      "required": ["phone"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "configure",
+    "title": "Change device and conditions",
+    "description": "Change the phone model, orientation, network, theme or window. Only what you give changes. Changing the device reloads the page. These settings are the user's too: put back what you changed when you finish.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "device": { "type": "string", "enum": ["iphone-16-pro-max", "iphone-16-pro", "iphone-15", "iphone-se", "galaxy-s24-ultra", "galaxy-s24", "galaxy-a54", "pixel-9-pro", "pixel-8", "redmi-note-13", "ipad-mini", "custom"], "description": "The smallest are galaxy-s24 (360×780) and iphone-se (375×667)." },
+        "width": { "type": "integer", "description": "Screen width in CSS px, for a custom device." },
+        "height": { "type": "integer", "description": "Screen height in CSS px, for a custom device." },
+        "pixel_ratio": { "type": "number", "description": "devicePixelRatio, for a custom device." },
+        "landscape": { "type": "boolean", "description": "Turn the phone sideways, or back upright." },
+        "full_screen": { "type": "boolean", "description": "true: like an installed app, without browser bars. false: like Safari or Chrome." },
+        "theme": { "type": "string", "enum": ["light", "dark", "auto"], "description": "prefers-color-scheme seen by the page. Applies to every phone and to MWAT itself; auto follows Windows." },
+        "network": { "type": "string", "enum": ["online", "4g", "slow3g", "offline"], "description": "Simulated connection." },
+        "window_zoom": { "type": ["string", "number"], "description": "How large the phone is drawn on the user's desktop: \"fit\" or a percentage from 40 to 150. It doesn't change the page or your screenshots." },
+        "on_top": { "type": "boolean", "description": "Keep the phone above other windows." },
+        "cards": { "type": "boolean", "description": "Show or hide MWAT's option cards around the phone." },
+        "watch": { "type": "string", "description": "Folder whose changes reload the page, for sites without live reload. Empty to stop." },
+        "name": { "type": "string", "description": "Rename the phone." },
+        "tone": { "type": "string", "description": "Accent color, as in clone_phone." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "permissions",
+    "title": "Site permissions and GPS",
+    "description": "See or change what the open site may use, and where its location comes from. With no settings it only reports. \"ask\" makes the page's next request show a question, which you answer with dialog; a page usually has to be reloaded to ask again.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "location": { "type": "string", "enum": ["ask", "allow", "block"] },
+        "notifications": { "type": "string", "enum": ["ask", "allow", "block"] },
+        "camera": { "type": "string", "enum": ["ask", "allow", "block"] },
+        "microphone": { "type": "string", "enum": ["ask", "allow", "block"] },
+        "clipboard": { "type": "string", "enum": ["ask", "allow", "block"], "description": "Reading the clipboard." },
+        "gps": { "type": "string", "description": "\"latitude,longitude\" to simulate a place, \"off\" for a phone without signal, or \"real\" for this computer's location. The page still needs the location permission." },
+        "reload": { "type": "boolean", "description": "Reload the page afterwards so it asks again." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "navigate",
+    "title": "Open a page",
+    "description": "Open a URL, or go back, forward or reload. Waits for the page to load and settle.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "url": { "type": "string", "description": "Page to open. A port such as 3000 or 3000/login means localhost." },
+        "action": { "type": "string", "enum": ["back", "forward", "reload", "hard_reload"], "description": "Instead of url. hard_reload ignores the cache." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "read",
+    "title": "Read the page",
+    "description": "Read the page as text: headings, texts and controls, with a ref like [e45] for whatever can be used. Arrows mark what is out of view. It is the cheapest way to know what is there; use screenshot to judge how it looks.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "find": { "type": "string", "description": "Return only the lines that contain this text, and where they are." },
+        "limit": { "type": "integer", "description": "Maximum characters. Default: 16000." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "screenshot",
+    "title": "Take a screenshot",
+    "description": "See the page as it is on the phone. One pixel is one CSS px, so positions in the image work as x,y targets. To look closely at something, give target or area: it is enlarged. Use frame or save to make an image for the user.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "target": { "type": "string", "description": "Element to zoom in on, as in tap." },
+        "area": { "type": "string", "description": "Region to zoom in on: x,y,width,height." },
+        "full_page": { "type": "boolean", "description": "The whole page, also below the fold." },
+        "frame": { "type": "boolean", "description": "Include the phone around the page, as in a presentation." },
+        "save": { "type": "string", "description": "Also write it as a PNG at full resolution: a path, relative to your working folder." },
+        "overwrite": { "type": "boolean", "description": "Replace the file if it exists." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "tap",
+    "title": "Tap",
+    "description": "Tap something as a finger would, scrolling to it if needed. Reports what happened: new address, API calls, errors and questions from the page.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "target": { "type": "string", "description": "Visible text or label (\"Sign in\"), a ref from read (e45), css=<selector>, or x,y from a screenshot." },
+        "double": { "type": "boolean", "description": "Double tap." },
+        "hold_ms": { "type": "integer", "description": "Keep the finger down this long, for a long press (600 or more)." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "required": ["target"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "type",
+    "title": "Type",
+    "description": "Type into a field, replacing what it has. Also chooses an option of a <select> by its text and sets dates (YYYY-MM-DD), times (HH:MM), colors and sliders.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "text": { "type": "string", "description": "What to type. Empty to clear the field." },
+        "into": { "type": "string", "description": "The field, as in tap. Default: the one with the cursor, adding to what it has." },
+        "append": { "type": "boolean", "description": "Add to the field instead of replacing." },
+        "submit": { "type": "boolean", "description": "Press Enter at the end." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "required": ["text"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "press",
+    "title": "Press a key",
+    "description": "Press a key: Enter, Escape, Tab, Backspace, ArrowDown, a letter, or a combination such as Control+A.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "key": { "type": "string" },
+        "times": { "type": "integer", "description": "Default: 1." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "required": ["key"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "scroll",
+    "title": "Scroll",
+    "description": "Bring an element into view, go to the top or bottom, or swipe a distance with a finger.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "to": { "type": "string", "description": "top, bottom, or an element as in tap." },
+        "direction": { "type": "string", "enum": ["down", "up", "left", "right"], "description": "Which way to move through the content. Default: down." },
+        "amount": { "type": "number", "description": "Distance in px. Default: three quarters of the screen." },
+        "inside": { "type": "string", "description": "Swipe over this element, for carousels and inner lists." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "drag",
+    "title": "Drag",
+    "description": "Drag with a finger from one place to another: sliders, sorting, swipe to delete, pull to refresh.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "from": { "type": "string", "description": "As in tap." },
+        "to": { "type": "string", "description": "As in tap." },
+        "hold_ms": { "type": "integer", "description": "Wait this long before moving, for lists that need a long press." },
+        "duration_ms": { "type": "integer", "description": "How long the movement takes." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "required": ["from", "to"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "pinch",
+    "title": "Pinch to zoom",
+    "description": "Pinch with two fingers, to test zoom in maps, photos or the page itself. To see something larger yourself, use screenshot with target instead.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "scale": { "type": "number", "description": "2 zooms in to double; 0.5 zooms out to half." },
+        "at": { "type": "string", "description": "Center, as in tap. Default: the middle of the screen." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "required": ["scale"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "wait",
+    "title": "Wait",
+    "description": "Wait until something appears, disappears or the address changes. Actions already wait for the page to settle, so use it only for slower things.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "text": { "type": "string", "description": "Text that must appear." },
+        "gone": { "type": "string", "description": "Text that must disappear." },
+        "url": { "type": "string", "description": "Part of the address to reach." },
+        "seconds": { "type": "number", "description": "Fixed pause." },
+        "timeout": { "type": "number", "description": "Seconds to keep trying. Default: 10, up to 120." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "dialog",
+    "title": "Answer the page",
+    "description": "Answer an alert, confirm or prompt, or a permission request (location, camera…). While an alert, confirm or prompt is open the page is frozen.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "accept": { "type": "boolean", "description": "Accept or allow; false to cancel or refuse." },
+        "text": { "type": "string", "description": "Answer to a prompt." },
+        "remember": { "type": "boolean", "description": "Permissions: don't ask again. Otherwise it lasts until the page reloads." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "required": ["accept"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "upload",
+    "title": "Choose files",
+    "description": "Give files to a file field, or to the button that opens the file picker.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "target": { "type": "string", "description": "The field or button, as in tap." },
+        "files": { "type": "array", "items": { "type": "string" }, "description": "Paths, relative to your working folder. The page receives their content." },
+        "screenshot": { "type": "boolean", "description": "Also return a screenshot taken afterwards." }
+      },
+      "required": ["target", "files"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "evaluate",
+    "title": "Run JavaScript",
+    "description": "Run JavaScript in the page and return its result. Accepts await. Useful to inspect state or set up a test; to act as a user, prefer tap and type.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "code": { "type": "string" }
+      },
+      "required": ["code"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "console",
+    "title": "Read the console",
+    "description": "Console messages and uncaught errors since the page loaded.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "errors": { "type": "boolean", "description": "Only errors and warnings." },
+        "find": { "type": "string", "description": "Only messages that contain this text." },
+        "limit": { "type": "integer", "description": "Most recent messages to return. Default: 50." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "network",
+    "title": "Inspect requests",
+    "description": "List the requests made since the page loaded or, with request, see one in detail: headers, body and response.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "request": { "type": "integer", "description": "Number of the request to see in detail." },
+        "find": { "type": "string", "description": "Only addresses that contain this text." },
+        "kind": { "type": "string", "enum": ["all", "api", "page", "script", "style", "image", "font"], "description": "Default: all." },
+        "failed": { "type": "boolean", "description": "Only failed ones." },
+        "limit": { "type": "integer", "description": "Most recent requests to return. Default: 40." },
+        "full": { "type": "boolean", "description": "Show cookies, tokens and long bodies uncut." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "storage",
+    "title": "Read stored data",
+    "description": "Cookies, localStorage and sessionStorage of the open site. To change them use evaluate.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "find": { "type": "string", "description": "Only names that contain this text." },
+        "full": { "type": "boolean", "description": "Show cookie values and long values uncut." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "clear_site_data",
+    "title": "Clear site data",
+    "description": "Delete everything the open site stored in this phone (cookies, storage, databases, caches, service workers) and reload it. It signs the user out: to test as a new visitor, prefer clone_phone with session false.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "phone": { "type": "string", "description": "Phone name. Default: the main one." } },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "performance",
+    "title": "Measure loading",
+    "description": "How the page loaded: when its content appeared (LCP, FCP), layout shift, blocked time, weight per type of file and API times.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "reload": { "type": "boolean", "description": "Load the page again without cache first, for a clean measure." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+  },
+  {
+    "name": "check",
+    "title": "Check for mobile problems",
+    "description": "Look for common problems of a page on a phone: sideways scrolling, small touch targets, fields that make iOS zoom in, tiny text, missing labels, broken or oversized images.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "phone": { "type": "string", "description": "Phone name. Default: the main one." } },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "cdp",
+    "title": "Chrome DevTools Protocol",
+    "description": "Call any Chrome DevTools Protocol method on the page, for what no other tool covers, such as Emulation.setCPUThrottlingRate, Emulation.setTimezoneOverride or Network.setCookie. It returns the answer but not events.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "method": { "type": "string", "description": "Such as Emulation.setTimezoneOverride." },
+        "params": { "type": "object" }
+      },
+      "required": ["method"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "batch",
+    "title": "Run several steps",
+    "description": "Run several tools in a row in a single call, stopping at the first that fails. Faster for sequences you already know, such as filling in a form.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tool": { "type": "string", "description": "Tool name, such as tap." },
+              "args": { "type": "object", "description": "Its arguments." }
+            },
+            "required": ["tool"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["steps"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
+  }
+]
