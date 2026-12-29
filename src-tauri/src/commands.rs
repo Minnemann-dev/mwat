@@ -533,6 +533,9 @@ pub async fn save_png(me: Me, data: String, name: String) -> Result<Option<Strin
 pub async fn watch_pick(me: Me) -> Result<Option<String>> {
     let dialog = rfd::FileDialog::new().set_parent(&me.window()?);
     let Some(path) = ask(|| dialog.pick_folder()).await? else { return Ok(None) };
+    if wsl::owner(&path).is_some() {
+        return Err("Windows no avisa de los cambios en carpetas de WSL. Usa la recarga de tu servidor.".into());
+    }
     me.watch(path.clone())?;
     Ok(Some(path.display().to_string()))
 }

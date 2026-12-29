@@ -111,6 +111,7 @@ Esta es la parte seria.
 - El motor es Chromium. Simula la pantalla, el táctil y el user agent, **no los fallos que solo existen en Safari**.
 - La altura de las barras del navegador es aproximada. En un teléfono cambia con la versión y al desplazarse.
 - Los videos no tienen sonido.
+- La recarga al guardar no funciona con carpetas dentro de WSL: Windows no se entera de esos cambios. La de tu servidor de desarrollo, sí.
 - Los enlaces que abren otra pestaña o ventana se cargan en el mismo teléfono. Los inicios de sesión que dependen de una ventana emergente pueden fallar.
 - La lista de APIs no incluye iframes de otros dominios ni service workers. Las DevTools completas sí.
 - Los clones no copian la caché ni los service workers. Si tu servidor admite una sola sesión por cuenta, el clon puede cerrar la original.

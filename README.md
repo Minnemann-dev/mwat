@@ -113,6 +113,7 @@ This is the serious part.
 - The engine is Chromium. It simulates the screen, touch and user agent, **not the bugs that only exist in Safari**.
 - The height of the browser bars is an approximation. On a real phone it changes with the version and while scrolling.
 - Videos have no sound.
+- Reload on save does not work with folders inside WSL: Windows never hears about those changes. The one in your dev server does.
 - Links that open a new tab or window load in the same phone. Logins that depend on a popup may fail.
 - The API list does not include cross-origin iframes or service workers. The full DevTools do.
 - Clones do not copy caches or service workers. If your server allows one session per account, a clone may log the original out.

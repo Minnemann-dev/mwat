@@ -6,7 +6,7 @@ use crate::{
     instance::{App, Phone},
     permissions,
     store::{Record, MAIN},
-    Result,
+    wsl, Result,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -267,6 +267,9 @@ pub async fn configure(call: &Call, a: Configure) -> Result<Reply> {
             let folder = call.path(folder);
             if !folder.is_dir() {
                 return Err(format!("There is no folder {}", call.say(&folder)));
+            }
+            if wsl::owner(&folder).is_some() {
+                return Err(format!("{} is inside WSL, and Windows doesn't report changes there, so the phone can't reload by itself. Use the live reload of the dev server, or navigate with action reload after each change.", call.say(&folder)));
             }
             phone.watch(folder)?;
         }
