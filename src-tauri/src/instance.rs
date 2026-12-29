@@ -33,7 +33,7 @@ use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl,
     WebviewWindowBuilder, Window, WindowEvent, Wry,
 };
-use windows::Win32::Foundation::HWND;
+use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetForegroundWindow};
 
 const EVENTS: &[&str] = &[
     "Network.requestWillBeSent",
@@ -83,6 +83,7 @@ pub struct Phone {
     failure: Mutex<String>,
     /// Aún no ha cargado ninguna página de verdad.
     fresh: AtomicBool,
+    closing: AtomicBool,
 }
 
 /// Teléfono al que pertenece el webview que llama a un comando.
@@ -173,6 +174,13 @@ impl App {
 
     pub fn phone(&self, id: &str) -> Option<Arc<Phone>> {
         self.phones.lock().unwrap().get(id).cloned()
+    }
+
+    /// Si ese teléfono, o todos los abiertos, se están cerrando.
+    fn leaving(&self, id: &str) -> bool {
+        let phones = self.phones.lock().unwrap();
+        let closing = |p: &Arc<Phone>| p.closing.load(SeqCst);
+        phones.get(id).is_some_and(closing) || (!phones.is_empty() && phones.values().all(closing))
     }
 
     /// Escribe los cambios pendientes en disco.
@@ -429,6 +437,9 @@ impl Phone {
 
     /// Guarda la sesión y cierra la ventana, aunque el navegador no responda.
     fn close(self: &Arc<Self>) {
+        if self.closing.swap(true, SeqCst) {
+            return;
+        }
         let (done, wait) = mpsc::channel();
         self.later(|phone| async move {
             let result = phone.keep_cookies().await;
@@ -445,9 +456,24 @@ impl Phone {
     }
 }
 
-/// Abre un teléfono o, si ya está abierto, lo trae al frente.
+/// Pasa al frente con cualquier teléfono abierto. El permiso que cede otra copia del programa dura
+/// menos de lo que tarda en crearse la ventana que lo necesita.
+pub fn come_forward(app: &AppHandle) {
+    let windows = app.windows();
+    let main = windows.get(&format!("phone-{MAIN}"));
+    let phone = main.or_else(|| windows.values().find(|w| w.label().starts_with("phone-")));
+    if let Some(Ok(hwnd)) = phone.map(|w| w.hwnd()) {
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+    }
+}
+
+/// Abre un teléfono o, si ya está abierto, lo trae al frente. Si se está cerrando, espera a que
+/// termine; cuando con él termina también el programa, no vuelve.
 pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<()> {
     let state = app.state::<App>();
+    while state.leaving(id) {
+        pause(20).await;
+    }
     let record = state.store.lock().unwrap().find(id).cloned().ok_or("Ese teléfono ya no existe")?;
     let label = format!("phone-{id}");
     let phone = {
@@ -472,6 +498,7 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>) -> Result<
             main_frame: Default::default(),
             failure: Default::default(),
             fresh: AtomicBool::new(true),
+            closing: Default::default(),
         });
         phones.insert(id.into(), phone.clone());
         phone
@@ -531,8 +558,12 @@ fn closed(app: &AppHandle, id: &str) {
     let state = app.state::<App>();
     let last = {
         let mut phones = state.phones.lock().unwrap();
-        phones.remove(id);
-        phones.is_empty()
+        // El último sigue anotado, para que `open` no abra otro mientras el programa termina.
+        let last = phones.len() == 1;
+        if !last {
+            phones.remove(id);
+        }
+        last
     };
     if last {
         return app.exit(0);

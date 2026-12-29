@@ -13,6 +13,7 @@ mod perf;
 mod place;
 mod session;
 mod shape;
+mod single;
 mod store;
 mod vault;
 mod watcher;
@@ -23,20 +24,24 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 type Result<T> = std::result::Result<T, String>;
 
 /// Abre el teléfono principal o lo trae al frente.
-fn launch(app: &AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = instance::open(&app, store::MAIN, None).await {
-            instance::complain(e).await;
+async fn launch(app: AppHandle) {
+    if let Err(e) = instance::open(&app, store::MAIN, None).await {
+        instance::complain(e).await;
+        if app.windows().is_empty() {
             app.exit(1);
         }
-    });
+    }
 }
 
 fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     app.manage(App::new(&handle));
-    launch(&handle);
+    tauri::async_runtime::spawn(launch(handle.clone()));
+    let other = handle.clone();
+    single::listen(move || {
+        instance::come_forward(&other);
+        tauri::async_runtime::block_on(launch(other.clone()));
+    });
 
     let notify = handle.clone();
     if let Err(e) = glass::on_change(move || drop(notify.emit("glass", glass::enabled()))) {
@@ -57,12 +62,12 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
 }
 
 fn main() {
-    let mut builder = tauri::Builder::default();
-    // Las pruebas usan otra carpeta de datos y deben poder convivir con la app abierta.
-    if std::env::var_os("MWAT_HOME").is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| launch(app)));
+    match single::first() {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(e) => return tauri::async_runtime::block_on(instance::complain(e)),
     }
-    builder
+    tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             commands::boot,
             commands::screen,

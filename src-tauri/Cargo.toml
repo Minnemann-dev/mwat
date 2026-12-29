@@ -19,7 +19,6 @@ url = "2"
 # Diálogos de Windows. El plugin de Tauri no sirve aquí: sustituye alert() y confirm() en todas
 # las páginas, también en la que se prueba.
 rfd = { version = "0.18", default-features = false }
-tauri-plugin-single-instance = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -34,7 +33,9 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_Security_Cryptography",
+    "Win32_System_Threading",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Composition",
     "Win32_UI_Input_KeyboardAndMouse",
