@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fbf6ef">
+<title>Slow Pour</title>
+<style>
+  :root { color-scheme: light dark; --paper: #fbf6ef; --card: #fff; --ink: #2b1a12; --soft: #7d675a; --line: #eadfd2; --brew: #c4552a; --brew-ink: #fff; --shade: rgb(80 40 10 / .1); }
+  @media (prefers-color-scheme: dark) { :root { --paper: #17110d; --card: #241b15; --ink: #f7ede3; --soft: #b8a294; --line: #3a2c23; --brew: #f08a52; --brew-ink: #23120a; --shade: rgb(0 0 0 / .4); } }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; color: var(--ink); background: var(--paper); padding: calc(18px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 120px max(20px, env(safe-area-inset-left)); }
+  h1, h2, .price { font-family: Georgia, serif; font-weight: 700; letter-spacing: -.02em; margin: 0; }
+  h1 { font-size: 32px; line-height: 1.08; }
+  button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; color: var(--soft); font-size: 14px; }
+  header b { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #f1c9a5; color: #5a2c12; }
+  nav { display: flex; gap: 8px; overflow-x: auto; margin: 20px -20px 18px; padding: 0 20px; scrollbar-width: none; }
+  nav button { flex: none; height: 40px; padding: 0 17px; border-radius: 20px; background: var(--card); border: 1px solid var(--line); font-weight: 500; }
+  nav button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  #menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 14px; }
+  .item { display: block; text-align: left; border-radius: 24px; background: var(--card); padding: 12px 12px 14px; box-shadow: 0 6px 20px var(--shade); transition: scale .15s; }
+  .item:active { scale: .97; }
+  .item svg { display: block; width: 100%; aspect-ratio: 1.25; border-radius: 16px; background: var(--back); }
+  .item strong { display: block; margin-top: 11px; font-size: 16px; line-height: 1.2; }
+  .item small { color: var(--soft); font-size: 13px; }
+  .price { display: block; margin-top: 7px; font-size: 17px; }
+  #veil, #detail { position: fixed; z-index: 2; }
+  #veil { inset: 0; background: rgb(25 12 5 / .5); opacity: 0; visibility: hidden; transition: opacity .3s, visibility .3s; }
+  #detail { inset: auto 0 0; max-width: 560px; margin: auto; padding: 14px 20px calc(20px + env(safe-area-inset-bottom)); border-radius: 30px 30px 0 0; background: var(--card); translate: 0 105%; visibility: hidden; transition: translate .42s cubic-bezier(.2, .9, .25, 1), visibility .42s; }
+  .open #veil { opacity: 1; visibility: visible; } .open #detail { translate: 0; visibility: visible; }
+  #detail::before { content: ""; display: block; width: 40px; height: 5px; border-radius: 3px; margin: 0 auto 14px; background: var(--line); }
+  #detail svg { display: block; width: 100%; height: 178px; border-radius: 22px; background: var(--back); }
+  #detail h2 { font-size: 26px; margin: 16px 0 3px; } #detail p { margin: 0 0 16px; color: var(--soft); }
+  .sizes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+  .sizes label { display: grid; place-items: center; height: 52px; border-radius: 16px; border: 1.5px solid var(--line); font-weight: 600; transition: .18s; }
+  .sizes input { position: absolute; opacity: 0; }
+  .sizes label:has(:checked) { border-color: var(--brew); background: color-mix(in srgb, var(--brew) 13%, transparent); color: var(--brew); }
+  .main { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 56px; border-radius: 28px; background: var(--brew); color: var(--brew-ink); font-weight: 650; font-size: 17px; }
+  .main:active { filter: brightness(.94); }
+  #cart { position: fixed; inset: auto 20px calc(18px + env(safe-area-inset-bottom)); max-width: 520px; margin: auto; width: auto; justify-content: space-between; padding: 0 22px; background: var(--ink); color: var(--paper); box-shadow: 0 12px 30px rgb(40 20 5 / .35); translate: 0 160%; transition: translate .5s cubic-bezier(.3, 1.5, .5, 1); }
+  #cart.on { translate: 0; }
+  #cart b { display: grid; place-items: center; min-width: 27px; height: 27px; border-radius: 14px; background: var(--brew); color: var(--brew-ink); font-size: 14px; }
+  #order li { display: flex; align-items: center; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+  #order ul { list-style: none; margin: 18px 0; padding: 0; } #order li svg { width: 64px; height: 56px; border-radius: 14px; background: var(--back); flex: none; }
+  #order li span { flex: 1; } #order li small { display: block; color: var(--soft); } #order .price { margin: 0; }
+  .total { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 22px; } .total .price { font-size: 26px; }
+  #done { text-align: center; padding-top: 70px; } #done svg { width: 118px; } #done p { color: var(--soft); margin: 8px 0 28px; }
+  #done circle { fill: var(--brew); transform-origin: center; animation: pop .5s cubic-bezier(.3, 1.6, .5, 1) both; }
+  #done path { fill: none; stroke: var(--brew-ink); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 90; animation: write .45s .3s both; }
+  @keyframes pop { from { scale: 0; } } @keyframes write { from { stroke-dashoffset: 90; } to { stroke-dashoffset: 0; } }
+  .wait::after { content: ""; width: 20px; height: 20px; border-radius: 50%; border: 3px solid currentColor; border-right-color: transparent; animation: turn .7s linear infinite; }
+  @keyframes turn { to { rotate: 1turn; } }
+  section { animation: rise .4s both; } @keyframes rise { from { opacity: 0; translate: 0 14px; } }
+</style>
+</head>
+<body>
+<section id="home">
+  <header><span>Pick up at <strong>14 Mill Lane</strong></span><b aria-hidden="true">A</b></header>
+  <h1>Good morning, Ana.<br>The usual?</h1>
+  <nav aria-label="Categories"></nav>
+  <div id="menu"></div>
+</section>
+<section id="order" hidden><header><button id="back">‹ Back to menu</button></header><h1>Your order</h1><ul></ul><p class="total"><span>Total</span><span class="price"></span></p><button class="main" id="pay">Place order</button></section>
+<section id="done" hidden><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="56"/><path d="M36 62l17 17 32-36"/></svg><h1>Ready in 6 minutes</h1><p>Order <span id="number"></span> · 14 Mill Lane</p><button class="main" id="again">Order something else</button></section>
+<div id="veil"></div>
+<form id="detail" role="dialog" aria-label="Customize"><div id="picture"></div><h2></h2><p></p>
+  <div class="sizes" role="radiogroup" aria-label="Size"><label><input type="radio" name="size" value="0">Small</label><label><input type="radio" name="size" value="1" checked>Medium</label><label><input type="radio" name="size" value="2">Large</label></div>
+  <button class="main"></button>
+</form>
+<button id="cart" class="main"><b>0</b><span>View order</span><span class="price"></span></button>
+<script>
+  const $ = (q) => document.querySelector(q), money = (n) => `$${n.toFixed(2)}`;
+  const art = {
+    heart: `<path d="M60 74c-13-8-20-15-20-24 0-7 5-11 10-11 4 0 8 2 10 6 2-4 6-6 10-6 5 0 10 4 10 11 0 9-7 16-20 24z" fill="#f8e3c4"/>`,
+    leaf: `<g fill="none" stroke="#f8e3c4" stroke-width="4.5" stroke-linecap="round"><path d="M60 34v46M60 44c-9 0-13 4-15 9M60 44c9 0 13 4 15 9M60 56c-8 0-12 4-13 8M60 56c8 0 12 4 13 8M60 67c-5 0-8 2-9 5M60 67c5 0 8 2 9 5"/></g>`,
+    ice: `<g fill="#fff" opacity=".55"><rect x="41" y="38" width="17" height="17" rx="4" transform="rotate(14 49 46)"/><rect x="61" y="45" width="19" height="19" rx="4" transform="rotate(-18 70 54)"/><rect x="45" y="62" width="16" height="16" rx="4" transform="rotate(32 53 70)"/></g>`,
+    plain: `<circle cx="60" cy="58" r="27" fill="none" stroke="#c98d4e" stroke-width="3" opacity=".7"/>`,
+    chips: `<g fill="#4a2410">${[[46, 42], [66, 38], [78, 54], [56, 57], [40, 62], [68, 71], [52, 76]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.6"/>`).join("")}</g>`,
+  };
+  const drink = (color, pattern) => `<svg viewBox="-15 0 150 116" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><ellipse cx="62" cy="66" rx="51" ry="50" fill="rgb(60 25 5 / .18)"/><circle cx="60" cy="58" r="50" fill="#fffdf9"/><circle cx="60" cy="58" r="49" fill="none" stroke="#e8dccd" stroke-width="2"/><rect x="90" y="51" width="28" height="14" rx="7" fill="#fff" stroke="#e3d5c4" stroke-width="1.5"/><circle cx="60" cy="58" r="37" fill="#fff" stroke="#e3d5c4" stroke-width="2"/><circle cx="60" cy="58" r="32" fill="${color}"/>${pattern}</svg>`;
+  const cookie = `<svg viewBox="-15 0 150 116" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><ellipse cx="62" cy="64" rx="41" ry="40" fill="rgb(60 25 5 / .2)"/><circle cx="60" cy="58" r="39" fill="#c98a4b"/><circle cx="60" cy="58" r="33" fill="#d99c5c"/>${art.chips}</svg>`;
+  const items = [
+    ["Flat white", "Velvety, double shot", 4.2, "Espresso", "#f3cfae", drink("#a4622f", art.heart)],
+    ["Cortado", "Equal parts, all heart", 3.8, "Espresso", "#cfe0cf", drink("#8d5227", art.leaf)],
+    ["Cold brew", "Steeped for 18 hours", 4.8, "Cold", "#c4d9e6", drink("#4a2816", art.ice)],
+    ["Hand pour", "Ethiopia, floral notes", 5.2, "Filter", "#ecd9b0", drink("#5d3015", art.plain)],
+    ["Sea salt cookie", "Baked this morning", 3.2, "Bakery", "#eccbc4", cookie],
+    ["Iced latte", "Oat milk by default", 5, "Cold", "#d9d0ea", drink("#b98052", art.ice)],
+    ["Espresso", "Short and honest", 2.8, "Espresso", "#e6c9b0", drink("#43210f", art.plain)],
+    ["Batch filter", "Free refill, no questions", 3.4, "Filter", "#d5dfc4", drink("#5a2f17", art.plain)],
+  ];
+  const cart = []; let open, kind = "All";
+  const show = (id) => { for (const s of document.querySelectorAll("section")) s.hidden = s.id !== id; scrollTo(0, 0); $("#cart").classList.toggle("on", id === "home" && cart.length > 0); };
+  const total = () => cart.reduce((n, c) => n + c.price, 0);
+  const price = () => items[open][2] + [-0.5, 0, 0.6][document.forms[0].size.value];
+  const label = () => { $("#detail .main").textContent = `Add to order · ${money(price())}`; };
+  const close = () => document.body.classList.remove("open");
+  function menu() {
+    $("nav").replaceChildren(...["All", "Espresso", "Filter", "Cold", "Bakery"].map((name) => { const b = document.createElement("button"); b.textContent = name; b.ariaPressed = name === kind; b.onclick = () => { kind = name; menu(); }; return b; }));
+    $("#menu").replaceChildren(...items.flatMap(([name, text, cost, group, back, picture], i) => {
+      if (kind !== "All" && group !== kind) return [];
+      const b = document.createElement("button");
+      b.className = "item"; b.style.setProperty("--back", back);
+      b.innerHTML = `${picture}<strong>${name}</strong><small>${text}</small><span class="price">${money(cost)}</span>`;
+      b.onclick = () => { open = i; $("#picture").innerHTML = picture; $("#detail").style.setProperty("--back", back); $("#detail h2").textContent = name; $("#detail p").textContent = text; document.forms[0].size.value = "1"; label(); document.body.classList.add("open"); };
+      return [b];
+    }));
+  }
+  $("#veil").onclick = close;
+  document.forms[0].onchange = label;
+  document.forms[0].onsubmit = (e) => {
+    e.preventDefault();
+    const [name, , , , back, picture] = items[open];
+    cart.push({ name, back, picture, price: price(), size: ["Small", "Medium", "Large"][document.forms[0].size.value] });
+    $("#cart b").textContent = cart.length; $("#cart .price").textContent = money(total());
+    close(); show("home");
+  };
+  $("#cart").onclick = () => {
+    $("#order ul").innerHTML = cart.map((c) => `<li style="--back:${c.back}">${c.picture}<span><strong>${c.name}</strong><small>${c.size}</small></span><span class="price">${money(c.price)}</span></li>`).join("");
+    $("#order .total .price").textContent = money(total());
+    show("order");
+  };
+  $("#back").onclick = () => show("home");
+  $("#pay").onclick = async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true; button.textContent = "Placing order"; button.classList.add("wait");
+    const r = await fetch("/api/echo?ms=900", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items: cart.map(({ name, size, price }) => ({ name, size, price })), total: total() }) });
+    button.disabled = false; button.textContent = "Place order"; button.classList.remove("wait");
+    if (!r.ok) return;
+    $("#number").textContent = `#${100 + cart.length * 7}`;
+    cart.length = 0; show("done");
+  };
+  $("#again").onclick = () => show("home");
+  menu();
+</script>
+</body>
+</html>

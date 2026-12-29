@@ -1,7 +1,9 @@
 //! Lo que la interfaz puede pedir. Cada comando debe declararse también en `build.rs` y en
 //! `capabilities/`.
 use crate::{
-    address, cdp,
+    address,
+    agent::film::Film,
+    cdp,
     devices::{self, Os, DEVICES},
     dialogs::{self, Reply},
     glass,
@@ -17,8 +19,13 @@ use crate::{
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{atomic::Ordering::SeqCst, Arc},
+    time::Duration,
+};
 use tauri::{
+    ipc::{InvokeBody, Request, Response},
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl,
     WebviewWindowBuilder, WindowEvent,
 };
@@ -173,6 +180,7 @@ pub async fn set_location(me: Me, gps: Gps) -> Result<()> {
 #[tauri::command]
 pub fn density(me: Me, scale: Option<f64>) -> Result<()> {
     let monitor = me.window()?.scale_factor().map_err(text)?;
+    *me.agent.reel.sharp.lock().unwrap() = scale.unwrap_or(monitor);
     me.site()?
         .with_webview(move |wv| {
             let set = || -> windows::core::Result<()> {
@@ -187,6 +195,72 @@ pub fn density(me: Me, scale: Option<f64>) -> Result<()> {
             }
         })
         .map_err(text)
+}
+
+// --- Grabar ------------------------------------------------------------------
+
+/// El próximo cuadro de la grabación, para mostrarla en vivo. Vacío si no llega ninguno.
+#[tauri::command]
+pub async fn live(me: Me) -> Response {
+    let mut newest = me.agent.reel.newest.subscribe();
+    let shown = me.agent.reel.shown.load(SeqCst);
+    let wait = newest.wait_for(|n| n.as_ref().is_some_and(|n| n.0 != shown));
+    let next = tokio::time::timeout(Duration::from_millis(500), wait).await;
+    let Ok(Ok(next)) = next else { return Response::new(vec![]) };
+    let Some((number, picture)) = next.clone() else { return Response::new(vec![]) };
+    me.agent.reel.shown.store(number, SeqCst);
+    Response::new(picture.to_vec())
+}
+
+/// Dedos del usuario sobre la copia en vivo, en píxeles CSS del sitio.
+#[tauri::command]
+pub async fn finger(me: Me, kind: String, points: Vec<(f64, f64)>) -> Result<()> {
+    if !matches!(kind.as_str(), "touchStart" | "touchMove" | "touchEnd" | "touchCancel") {
+        return Err("gesto desconocido".into());
+    }
+    me.touch(&kind, &points).await
+}
+
+#[tauri::command]
+pub async fn wheel(me: Me, x: f64, y: f64, dx: f64, dy: f64) -> Result<()> {
+    let turn = json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": dx, "deltaY": dy});
+    cdp::call(&me.site()?, "Input.dispatchMouseEvent", turn).await.map(drop)
+}
+
+/// La interfaz anota lo que solo ella sabe, como el aspecto del teléfono.
+#[tauri::command]
+pub fn film_note(me: Me, kind: String, event: Value) {
+    me.film(&kind, event);
+}
+
+fn film(me: &Me) -> Result<Arc<Film>> {
+    me.state().control.film().ok_or("No hay ninguna grabación".into())
+}
+
+#[tauri::command]
+pub fn film_script(me: Me) -> Result<Value> {
+    Ok(film(&me)?.script())
+}
+
+#[tauri::command]
+pub async fn film_frame(me: Me, n: usize) -> Result<Response> {
+    Ok(Response::new(film(&me)?.picture(n)?))
+}
+
+/// Un trozo del archivo que se está montando; la cabecera `x-file` dice de cuál.
+#[tauri::command]
+pub async fn film_write(me: Me, request: Request<'_>) -> Result<()> {
+    let name = request.headers().get("x-file").and_then(|h| h.to_str().ok()).unwrap_or_default();
+    match request.body() {
+        InvokeBody::Raw(data) => film(&me)?.write(name, data),
+        InvokeBody::Json(_) => Err("se esperaban bytes".into()),
+    }
+}
+
+#[tauri::command]
+pub fn film_progress(me: Me, done: f64) -> Result<()> {
+    film(&me)?.progress.send_replace(done);
+    Ok(())
 }
 
 // --- Sitio -------------------------------------------------------------------
@@ -317,11 +391,13 @@ pub async fn set_network(me: Me, profile: String) -> Result<()> {
 #[tauri::command]
 pub async fn freeze(me: Me) -> Result<Value> {
     let options = json!({"format": "jpeg", "quality": 80, "optimizeForSpeed": true});
+    let _blind = me.blind();
     Ok(cdp::call(&me.site()?, "Page.captureScreenshot", options).await?["data"].take())
 }
 
 #[tauri::command]
 pub async fn capture(me: Me) -> Result<Value> {
+    let _blind = me.blind();
     Ok(cdp::call(&me.site()?, "Page.captureScreenshot", json!({"format": "png"})).await?["data"].take())
 }
 

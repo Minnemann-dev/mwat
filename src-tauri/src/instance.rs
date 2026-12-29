@@ -58,6 +58,7 @@ const EVENTS: &[&str] = &[
     "Page.loadEventFired",
     "Page.javascriptDialogClosed",
     "Page.fileChooserOpened",
+    "Page.screencastFrame",
     "Fetch.requestPaused",
 ];
 
@@ -171,6 +172,17 @@ impl App {
         Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), control: Default::default(), writing: Default::default(), home, folder }
     }
 
+    /// Dónde se guardan los videos si no se dice otra cosa.
+    pub fn media(&self, kind: &str) -> PathBuf {
+        let video = matches!(kind, "mp4" | "gif");
+        let own = self.folder.is_none().then(|| {
+            let phones = self.phones.lock().unwrap();
+            let paths = phones.values().next()?.app.path();
+            if video { paths.video_dir() } else { paths.picture_dir() }.ok()
+        });
+        own.flatten().map_or_else(|| self.home.join(if video { "videos" } else { "pictures" }), |v| v.join("MWAT"))
+    }
+
     /// Dónde se guardan las cookies sin caducidad de un teléfono.
     fn cookies(&self, id: &str) -> PathBuf {
         self.home.join("cookies").join(id).with_extension("bin")
@@ -273,6 +285,7 @@ impl Phone {
     /// La página pregunta algo, o `null` si ya no.
     pub fn asks(&self, question: Value) {
         self.agent.asks(&question);
+        self.film("dialog", json!({"question": question}));
         self.emit("dialog", question);
     }
 
@@ -344,6 +357,7 @@ impl Phone {
                     }
                     self.moved_to(&frame["url"]);
                     self.agent.arrived(true, failed);
+                    self.film("page", json!({}));
                     let real = frame["url"].as_str().is_some_and(|u| u.starts_with("http") && !session::is_blank(u));
                     if real && self.fresh.swap(false, SeqCst) {
                         // «Atrás» no debe volver a las páginas vacías del arranque.
@@ -376,6 +390,7 @@ impl Phone {
                 self.asks(dialogs::current(&self.id));
             }
             "Page.fileChooserOpened" => self.agent.chooser(&p),
+            "Page.screencastFrame" => self.frame(&p),
             "Fetch.requestPaused" => self.later(|phone| async move {
                 session::fulfill(&phone.site()?, &p).await;
                 Ok(())

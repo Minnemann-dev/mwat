@@ -176,6 +176,20 @@ impl Phone {
         Ok(Spot::Element(self.element(one.id).await?, one.title()))
     }
 
+    /// Lo que ocupa en la pantalla lo que se nombró, tras traerlo a la vista, y qué es.
+    pub(super) async fn zone(&self, target: &str) -> Result<([f64; 4], String)> {
+        match self.locate(target).await? {
+            Spot::Point(x, y) => Ok(([x - 80.0, y - 80.0, 160.0, 160.0], at(x, y))),
+            Spot::Element(object, name) => {
+                let z = self.js_on(&object, "frame", &[self.filmed().into()], true).await?;
+                match z["problem"].as_str() {
+                    Some(problem) => Err(format!("{name} {problem}.")),
+                    None => Ok((["x", "y", "w", "h"].map(|k| num(&z[k])), z["what"].as_str().unwrap_or_default().into())),
+                }
+            }
+        }
+    }
+
     /// Punto donde tocar, tras traerlo a la vista, y qué hay ahí.
     async fn point(&self, target: &str) -> Result<(f64, f64, String)> {
         match self.locate(target).await? {
@@ -191,14 +205,10 @@ impl Phone {
         }
     }
 
-    /// Si se está grabando: entonces los movimientos deben verse, no solo ocurrir.
-    pub(super) fn filmed(&self) -> bool {
-        false
-    }
-
     /// Dedos sobre la pantalla del teléfono. El navegador los quiere en píxeles de la ventana y, si la
     /// página está ampliada, de la página.
-    async fn touch(&self, kind: &str, points: &[(f64, f64)]) -> Result<()> {
+    pub async fn touch(&self, kind: &str, points: &[(f64, f64)]) -> Result<()> {
+        self.film("touch", json!({"points": points}));
         let k = *self.agent.zoom.lock().unwrap() / *self.agent.pinched.lock().unwrap();
         let points: Vec<_> = points.iter().enumerate().map(|(id, (x, y))| json!({"x": x * k, "y": y * k, "id": id, "radiusX": 9, "radiusY": 9, "force": 1})).collect();
         self.unless_asked(self.page("Input.dispatchTouchEvent", json!({"type": kind, "touchPoints": points})).await)
@@ -234,6 +244,7 @@ impl Phone {
 
     async fn key(&self, name: &str) -> Result<()> {
         let key = Key::parse(name)?;
+        self.film("key", json!({}));
         self.unless_asked(self.page("Input.dispatchKeyEvent", key.event(true)).await)?;
         self.unless_asked(self.page("Input.dispatchKeyEvent", key.event(false)).await)
     }
@@ -254,6 +265,7 @@ impl Phone {
                 '\t' => self.key("Tab").await?,
                 c => {
                     let key = c.to_string();
+                    self.film("key", json!({}));
                     self.unless_asked(self.page("Input.dispatchKeyEvent", json!({"type": "keyDown", "text": key, "unmodifiedText": key, "key": key})).await)?;
                     self.unless_asked(self.page("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": key})).await)?;
                 }
@@ -303,7 +315,7 @@ impl Phone {
     }
 
     /// Hace algo en la página, espera a que se calme y cuenta qué cambió.
-    async fn act<F>(self: &Arc<Self>, doing: &str, picture: bool, work: F) -> Result<Reply>
+    async fn act<F>(self: &Arc<Self>, tool: &str, doing: &str, picture: bool, work: F) -> Result<Reply>
     where
         F: Future<Output = Result<String>>,
     {
@@ -316,8 +328,10 @@ impl Phone {
         self.page("Page.setInterceptFileChooserDialog", json!({"enabled": true})).await?;
         let _native = NativeChooser(self.clone());
         *self.agent.pinched.lock().unwrap() = num(&self.js("screen()").await?["scale"]).max(0.1);
+        let scene = self.scene(tool);
         let said = work.await?;
         self.settle().await;
+        drop(scene);
         self.tell(said, &before, picture).await
     }
 
@@ -377,6 +391,7 @@ impl Phone {
     async fn shoot(&self, screen: &Value, a: Area, k: f64, beyond: bool) -> Result<String> {
         let scale = k * num(&screen["scale"]) / num(&screen["ratio"]).max(0.1);
         let clip = json!({"x": a.x, "y": a.y, "width": a.w, "height": a.h, "scale": scale});
+        let _blind = self.blind();
         let shot = self.page_for(20, "Page.captureScreenshot", json!({"format": "png", "clip": clip, "captureBeyondViewport": beyond})).await?;
         Ok(shot["data"].as_str().unwrap_or_default().into())
     }
@@ -592,6 +607,7 @@ async fn travel(phone: &Arc<Phone>, way: Way, screenshot: bool) -> Result<Reply>
         Way::Step(_) => "Va adelante",
         Way::Again(_) => "Recarga la página",
     });
+    let scene = phone.scene("navigate");
     phone.dismiss_dialog();
     let before = phone.record().address;
     *phone.agent.seen.lock().unwrap() = Default::default();
@@ -621,6 +637,7 @@ async fn travel(phone: &Arc<Phone>, way: Way, screenshot: bool) -> Result<Reply>
         return Err(format!("{url} could not be opened: {why}"));
     }
     phone.settle().await;
+    drop(scene);
     phone.tell(said.into(), &before, screenshot).await
 }
 
@@ -822,6 +839,8 @@ pub struct Wait {
 pub async fn wait(call: &Call, a: Wait) -> Result<Reply> {
     let phone = call.phone(&a.phone).await?;
     let _busy = phone.busy("Espera");
+    let still = a.text.is_none() && a.gone.is_none() && a.url.is_none();
+    let _scene = phone.scene(if still { "hold" } else { "wait" });
     let start = Instant::now();
     if let Some(s) = a.seconds {
         sleep(Duration::from_secs_f64(s.clamp(0.0, 120.0))).await;
@@ -911,7 +930,7 @@ pub async fn tap(call: &Call, a: Tap) -> Result<Reply> {
         let how = if a.double { "Double-tapped" } else if a.hold_ms.is_some() { "Long-pressed" } else { "Tapped" };
         Ok(format!("{how} {what}{}{}.", if what.is_empty() { "" } else { " at " }, at(x, y)))
     };
-    phone.act(&doing, a.screenshot, work).await
+    phone.act("tap", &doing, a.screenshot, work).await
 }
 
 #[derive(Deserialize)]
@@ -973,7 +992,7 @@ pub async fn write(call: &Call, a: Write) -> Result<Reply> {
         }
         Ok(format!("{said}."))
     };
-    phone.act(&doing, a.screenshot, work).await
+    phone.act("type", &doing, a.screenshot, work).await
 }
 
 #[derive(Deserialize)]
@@ -995,7 +1014,7 @@ pub async fn press(call: &Call, a: Press) -> Result<Reply> {
         }
         Ok(format!("Pressed {}{}.", a.key, if times > 1 { format!(" {times} times") } else { String::new() }))
     };
-    phone.act(&format!("Pulsa {}", a.key), a.screenshot, work).await
+    phone.act("press", &format!("Pulsa {}", a.key), a.screenshot, work).await
 }
 
 #[derive(Deserialize)]
@@ -1077,7 +1096,7 @@ pub async fn scroll(call: &Call, a: Scroll) -> Result<Reply> {
         }
         Ok(format!("Scrolled {:.0} px. {}", moved.abs(), if dx == 0.0 { shown(&after) } else { format!("Now at {} of {} px sideways.", after["x"], after["maxX"]) }))
     };
-    phone.act("Se desplaza", a.screenshot, work).await
+    phone.act("scroll", "Se desplaza", a.screenshot, work).await
 }
 
 #[derive(Deserialize)]
@@ -1116,7 +1135,7 @@ pub async fn drag(call: &Call, a: Drag) -> Result<Reply> {
         phone.glide(|t| vec![(x + (tx - x) * t, y + (ty - y) * t)], duration).await?;
         Ok(format!("Dragged {what}{}from {} to {}.", if what.is_empty() { "" } else { " " }, at(x, y), at(tx, ty)))
     };
-    phone.act(&format!("Arrastra{}", named(&a.from)), a.screenshot, work).await
+    phone.act("drag", &format!("Arrastra{}", named(&a.from)), a.screenshot, work).await
 }
 
 #[derive(Deserialize)]
@@ -1181,12 +1200,15 @@ pub async fn pinch(call: &Call, a: Pinch) -> Result<Reply> {
         lift.cancel().await?;
         let speed = if phone.filmed() { 350 } else { 1200 };
         let was = num(&screen["scale"]).max(0.1);
-        phone.page("Input.synthesizePinchGesture", json!({"x": x / was, "y": y / was, "scaleFactor": a.scale, "relativeSpeed": speed})).await?;
+        phone.film("pinch", json!({"x": x, "y": y, "scale": a.scale}));
+        let gesture = phone.page("Input.synthesizePinchGesture", json!({"x": x / was, "y": y / was, "scaleFactor": a.scale, "relativeSpeed": speed})).await;
+        phone.film("pinch", Value::Null);
+        gesture?;
         let now = num(&phone.js("screen()").await?["scale"]);
         let note = if (now - was).abs() < 0.01 { " The page did not zoom: it may forbid it, or be at its limit." } else { "" };
         Ok(format!("Pinched ×{} at {}. The page is now at ×{now:.2} zoom.{note}", a.scale, at(x, y)))
     };
-        phone.act("Amplía con dos dedos", a.screenshot, work).await
+    phone.act("pinch", "Amplía con dos dedos", a.screenshot, work).await
 }
 
 #[derive(Deserialize)]
@@ -1213,8 +1235,16 @@ pub async fn dialog(call: &Call, a: Dialog) -> Result<Reply> {
     *phone.agent.seen.lock().unwrap() = Default::default();
     let text = a.text.unwrap_or_else(|| question["value"].as_str().unwrap_or_default().into());
     let reply = dialogs::Reply { accept: a.accept, text, remember: a.remember };
+    let scene = phone.scene("dialog");
+    if phone.filmed() {
+        // Tiempo para leer el aviso y ver qué botón se toca.
+        sleep(ms(700)).await;
+        phone.film("answer", json!({"accept": reply.accept, "text": reply.text}));
+        sleep(ms(450)).await;
+    }
     phone.reply(reply).await?;
     phone.settle().await;
+    drop(scene);
     let said = if question["kind"] == "permission" { if a.accept { "Allowed." } else { "Refused." } } else if a.accept { "Accepted." } else { "Dismissed." };
     phone.tell(said.into(), &before, a.screenshot).await
 }
@@ -1266,7 +1296,7 @@ pub async fn upload(call: &Call, a: Upload) -> Result<Reply> {
         phone.page("DOM.setFileInputFiles", set).await?;
         Ok(format!("Chose {} file(s).", files.len()))
     };
-    phone.act("Elige archivos", a.screenshot, work).await
+    phone.act("upload", "Elige archivos", a.screenshot, work).await
 }
 
 // --- Control total -----------------------------------------------------------

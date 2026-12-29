@@ -1,8 +1,9 @@
 // El teléfono: estado, posición de todo, navegación y lo que se muestra en su pantalla.
-import { cutoutSvg, frameSvg, geometry } from "./frame.js";
+import { cutoutSvg, frameSvg, geometry, screenPath } from "./frame.js";
 import { applyLook, el, icon, isDark, nextTone, paintIcons, PREFS, system } from "./look.js";
 import { bounds, fitScale, grow, MARGIN, plan, windowSize } from "./plan.js";
 import { mountCards } from "./cards.js";
+import { abandon, mountLive, produce, sharpness, skin } from "./film.js";
 import * as sheets from "./sheets.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -50,6 +51,7 @@ let covered = true; // el sitio está oculto detrás de una imagen o de una hoja
 let turning = false; // girando: no hay cristal a la vista
 let rotating = false; // desde que se pide girar hasta que termina
 let toasting = false;
+let filming = false; // el sitio se dibuja oculto y aquí se ve una copia
 
 async function measure() {
   const s = await invoke("screen");
@@ -74,6 +76,10 @@ function siteAreas(d, g, phone) {
     const { x, y, width: w, height: h } = $("dialog").getBoundingClientRect();
     holes.push(area({ x: x - site.x, y: y - site.y, w, h, r: 24 }));
   }
+  if (filming) {
+    const sharp = sharpness(d, g.site);
+    return { site: { ...area(site), w: Math.round(g.site.w * sharp), h: Math.round(g.site.h * sharp) }, clip: null, holes: [], sharp };
+  }
   return { site: area(site), clip: covered ? null : inside({ x: 0, y: 0, w: g.W, h: g.H, r: d.radius }), holes };
 }
 
@@ -90,6 +96,17 @@ function compute() {
 
 const clock = () => { const now = new Date(); return `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`; };
 const frameOptions = () => ({ landscape: app.view.landscape, full: app.view.full, dark: isDark(app.prefs), host: hostOf(app.url), time: clock() });
+
+let noted = "";
+/** Cuenta a la grabación qué aspecto tiene el teléfono, si cambió. */
+function noteLook() {
+  const { landscape, full, dark, host } = frameOptions();
+  const event = { device: current(), landscape, full, dark, host, name: mine().name, tone: mine().tone };
+  const key = JSON.stringify(event);
+  if (key === noted) return;
+  noted = key;
+  invoke("film_note", { kind: "look", event });
+}
 
 let drawn = "";
 function draw() {
@@ -111,6 +128,8 @@ function draw() {
   $("screen").style.borderRadius = `${d.radius * k}px`;
   $("screen").classList.toggle("empty", !app.loaded);
   put($("still"), on(g.site));
+  put($("live"), on(g.site));
+  if (filming) noteLook();
   for (const [id, { y, h }] of [["side-address", g.keys[0]], ["side-cards", g.keys[1]]]) {
     const height = Math.max(40, h * k);
     $(id).style.top = `${(y + h / 2) * k - height / 2}px`;
@@ -161,7 +180,8 @@ async function pass({ ms, slide, sweep }) {
     const size = Math.hypot(p.phone.w, p.phone.h);
     show.push({ x: win.cx - size / 2, y: win.cy - size / 2, w: size, h: size, r: size / 2 }, ...sweep);
   }
-  const areas = siteAreas(d, g, p.phone);
+  const { sharp = null, ...areas } = siteAreas(d, g, p.phone);
+  if (sharp !== density) await invoke("density", { scale: density = sharp });
   await invoke("arrange", {
     layout: {
       size: [px(win.W), px(win.H)], center: [px(win.cx), px(win.cy)], bounds: area(bounds(show.slice(0, list.length + 1))),
@@ -170,10 +190,11 @@ async function pass({ ms, slide, sweep }) {
     },
   });
   // Una página colgada no contesta: no debe detener la interfaz.
-  await Promise.race([applyView(d, g, areas.site.w / devicePixelRatio / g.site.w), sleep(1200)]);
+  await Promise.race([applyView(d, g, sharp ? 1 : areas.site.w / devicePixelRatio / g.site.w), sleep(1200)]);
 }
 
 let applied = "";
+let density = null; // píxeles por cada píxel CSS al grabar; sin grabar, los del monitor
 async function applyView(d, g, zoom) {
   const view = {
     width: g.site.w, height: g.site.h, screenWidth: g.W, screenHeight: g.H, dpr: d.dpr, zoom,
@@ -253,6 +274,7 @@ async function set(change) {
 /** Sustituye el sitio por una imagen suya: por encima de un sitio no se puede dibujar. */
 async function cover() {
   if (covered) return;
+  if (filming) { covered = true; return; }
   const image = $("still");
   const shot = await Promise.race([invoke("freeze"), sleep(500)]).catch(() => null);
   if (shot) {
@@ -335,21 +357,20 @@ webview.listen("unreachable", ({ payload: { url, reason } }) => {
   showAddress({ value: url, error: trouble(url, reason) });
 });
 /** Dibuja lo que pregunta la página: alert(), confirm(), prompt() o un permiso. */
-async function question({ kind, url, message, value, permission }) {
-  const leaving = kind === "leave";
-  const permit = sheets.PERMISSIONS[permission];
+async function question(asked) {
+  const { title, text, value, accept, refuse } = sheets.wording(asked);
+  const leaving = asked.kind === "leave", permit = !!asked.permission;
   const always = permit && el("input", { type: "checkbox", className: "switch", role: "switch" });
-  const input = kind === "prompt" && el("input", { value, ariaLabel: message });
+  const input = value !== undefined && el("input", { value, ariaLabel: text });
   const answer = (accept) => {
     if (leaving && !accept) { app.url = app.shown; $("url").value = sheets.short(app.url); }
     invoke("answer_dialog", { reply: { accept, text: input ? input.value : "", remember: !!always?.checked } }).then(() => permit && readPermits());
   };
-  const [accept, refuse] = permit ? ["Permitir", "No permitir"] : leaving ? ["Salir", "Quedarse"] : ["Aceptar", "Cancelar"];
   const yes = el("button", { className: "main" }, accept);
-  const no = kind !== "alert" && el("button", { type: "button", onclick: () => answer(false) }, refuse);
+  const no = refuse && el("button", { type: "button", onclick: () => answer(false) }, refuse);
   $("dialog").replaceChildren(...[
-    el("strong", {}, leaving ? "¿Salir de esta página?" : `${hostOf(url) || "La página"} ${permit ? permit[2] : "dice"}`),
-    permit ? el("label", { className: "row" }, el("span", {}, "No volver a preguntar"), always) : el("p", {}, leaving ? "Puede que no se guarden los cambios." : message),
+    el("strong", {}, title),
+    permit ? el("label", { className: "row" }, el("span", {}, "No volver a preguntar"), always) : el("p", {}, text),
     input, el("div", { className: "buttons" }, ...[no, yes].filter(Boolean)),
   ].filter(Boolean));
   $("dialog").onsubmit = (e) => { e.preventDefault(); answer(true); };
@@ -434,28 +455,17 @@ const load = (src) => new Promise((ok, fail) => {
   image.onerror = () => fail("No se pudo componer la captura");
   image.src = src;
 });
-const dataUrl = (blob) => new Promise((ok) => { const reader = new FileReader(); reader.onload = () => ok(reader.result); reader.readAsDataURL(blob); });
 
 export async function compose() {
   const d = current();
   const { landscape, full } = app.view;
   const g = geometry(d, landscape, full);
   const shot = await load(`data:image/png;base64,${await invoke("capture")}`);
-  // Un SVG usado como imagen no puede cargar tipografías: tiene que llevarla dentro.
-  const font = await dataUrl(await (await fetch("fonts/inter.woff2")).blob());
-  const style = `@font-face{font-family:Inter;font-weight:100 900;src:url(${font})}`;
-  const svg = await load(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(frameSvg(d, g, { ...frameOptions(), style, cutout: true }))}`);
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(g.totalW * d.dpr);
-  canvas.height = Math.round(g.totalH * d.dpr);
+  const canvas = await skin(d, g, d.dpr, frameOptions());
   const c = canvas.getContext("2d");
   c.scale(d.dpr, d.dpr);
-  c.drawImage(svg, 0, 0, g.totalW, g.totalH);
   c.translate(g.mx, g.my);
-  const shape = new Path2D();
-  shape.roundRect(0, 0, g.W, g.H, d.radius);
-  if (full && g.hole) shape.roundRect(g.hole.x, g.hole.y, g.hole.w, g.hole.h, g.hole.r);
-  c.clip(shape, "evenodd");
+  c.clip(screenPath(d, g, full), "evenodd");
   c.drawImage(shot, g.site.x, g.site.y, g.site.w, g.site.h);
   return canvas;
 }
@@ -536,7 +546,7 @@ addEventListener("keydown", (e) => {
 addEventListener("mousedown", (e) => {
   // Las piezas del marco son SVG y no tienen `clientWidth`.
   const onScrollbar = e.target.clientWidth > 0 && e.offsetX > e.target.clientWidth;
-  if (e.button === 0 && !onScrollbar && !e.target.closest("button, input, label")) invoke("drag");
+  if (e.button === 0 && !onScrollbar && !e.target.closest("button, input, label, #live")) invoke("drag");
 });
 addEventListener("contextmenu", (e) => {
   if (e.target.matches("input")) return;
@@ -568,6 +578,8 @@ const control = {
   locate,
   permits: readPermits,
   stamp,
+  produce,
+  abandon,
   /** La página con su teléfono, a tamaño completo y reducida. */
   async portrait() {
     const full = await compose();
@@ -578,6 +590,16 @@ const control = {
     c.imageSmoothingQuality = "high";
     c.drawImage(full, 0, 0, small.width, small.height);
     return { full: png(full), small: png(small) };
+  },
+  /** Empieza o termina de dibujar el sitio como lo necesita una grabación. */
+  async film(on) {
+    while (rotating) await sleep(20);
+    // La copia queda debajo del sitio hasta que este se oculta, y al revés: así no se ve ningún salto.
+    if (on) await live.start(await invoke("freeze").catch(() => null));
+    filming = on;
+    noted = "";
+    await layout();
+    if (!on) live.stop();
   },
   /** Cambia solo lo que se pide. Devuelve si hubo que recargar la página. */
   async configure({ device, width, height, dpr, landscape, full, theme, network, zoom, onTop, cards: open, watching }) {
@@ -621,6 +643,7 @@ setInterval(() => layout(), 30000); // reloj de la barra de estado
 
 paintIcons();
 const cards = mountCards(app, actions, layout);
+const live = mountLive($("live"), () => geometry(current(), app.view.landscape, app.view.full).site);
 restyle();
 await document.fonts.load("13px Inter");
 await measure();

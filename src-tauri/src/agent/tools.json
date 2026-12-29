@@ -440,6 +440,69 @@
     "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
   },
   {
+    "name": "record_start",
+    "title": "Start recording",
+    "description": "Film one or more phones, to make a demo video or to show a bug. Open the first page and prepare the data before: recording starts on what is on screen. While it lasts, taps, typing and scrolling are shown and happen at a pace people can follow. The time between your actions is cut out later, so there is no hurry. Finish with record_stop.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phones": { "type": "array", "items": { "type": "string" }, "description": "Phone names, up to 3, to show them side by side. Default: the main one." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "caption",
+    "title": "Add a caption",
+    "description": "While recording, write a caption in the video, next to the phone. Call it right before the action it explains. It stays until the next caption, and always long enough to be read. Short and concrete works best: \"Sign in with one tap\".",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "description": "Up to 160 characters, better under 60, in the language of the audience. Empty to remove the current one." },
+        "seconds": { "type": "number", "description": "Remove it after this long. Default: at the next caption." }
+      },
+      "required": ["text"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "camera",
+    "title": "Zoom the video",
+    "description": "While recording, make the video zoom in on part of the phone, or back out to all of it when called without target and area. The page does not change. The video already moves closer to what you tap, so use this only to point out something: a result, a price, an error.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "description": "Phone name. Default: the main one." },
+        "target": { "type": "string", "description": "Element to show up close, as in tap." },
+        "area": { "type": "string", "description": "Or a region: x,y,width,height in screenshot pixels." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "record_stop",
+    "title": "Finish the video",
+    "description": "Stop recording and make an MP4 video: the phone over a background, with visible touches, smooth zooms, captions and no dead time. Returns the file and a sheet of images to check it. It can take as long as the video itself. Call it again to export the same recording with other options.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "save": { "type": "string", "description": "Where to save it, relative to your working folder, ending in .mp4. Default: the MWAT folder in the user's Videos." },
+        "overwrite": { "type": "boolean", "description": "Replace the file if it exists." },
+        "format": { "type": "string", "enum": ["tall", "wide"], "description": "tall (1080×1920) for phones and social media; wide (1920×1080) for presentations and web pages. Default: tall." },
+        "zoom": { "type": "string", "enum": ["auto", "none"], "description": "auto moves closer to each tap; none only follows the camera tool. Default: auto." },
+        "background": { "type": "string", "description": "tone (the phone's accent color), light, dark or #rrggbb. Default: tone." },
+        "gif": { "type": "boolean", "description": "Also make a GIF, for READMEs and issues." },
+        "real_time": { "type": "boolean", "description": "Keep slow loads at their real duration instead of speeding them up. Pauses between actions are still cut." },
+        "discard": { "type": "boolean", "description": "Throw the recording away without making a video." }
+      },
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+  },
+  {
     "name": "batch",
     "title": "Run several steps",
     "description": "Run several tools in a row in a single call, stopping at the first that fails. Faster for sequences you already know, such as filling in a form.",

@@ -1,6 +1,7 @@
 //! La app en manos de una IA. Cada llamada llega por el canal (`pipe`), la atiende una de las
 //! herramientas de `tools.json` y vuelve como texto e imágenes. Los textos van en inglés porque los
 //! lee la IA; lo que ve el usuario, en español.
+pub mod film;
 mod info;
 mod outline;
 mod page;
@@ -38,6 +39,7 @@ use tokio::{
 pub struct Control {
     /// El usuario pulsó Detener: no se atiende nada más hasta que pulse Reanudar.
     stopped: watch::Sender<bool>,
+    film: Mutex<Option<Arc<film::Film>>>,
 }
 
 const STOPPED: &str = "The user pressed Stop in MWAT. Don't try to keep controlling the phone: tell the user you stopped and ask how to go on. Tools work again once they press Resume in the app.";
@@ -93,11 +95,12 @@ pub struct Side {
     pinched: Mutex<f64>,
     /// Veces que la IA hizo algo. Sirve para saber si dejó de trabajar.
     works: AtomicU32,
+    pub reel: film::Reel,
 }
 
 impl Default for Side {
     fn default() -> Self {
-        Self { turn: Default::default(), question: Default::default(), loading: Default::default(), seen: Default::default(), zoom: Mutex::new(1.0), pinched: Mutex::new(1.0), works: Default::default() }
+        Self { turn: Default::default(), question: Default::default(), loading: Default::default(), seen: Default::default(), zoom: Mutex::new(1.0), pinched: Mutex::new(1.0), works: Default::default(), reel: Default::default() }
     }
 }
 
@@ -226,9 +229,17 @@ impl Phone {
         self.watched(true).await;
         let phone = self.clone();
         tauri::async_runtime::spawn(async move {
-            sleep(AWAKE).await;
-            if phone.agent.works.load(SeqCst) == turn {
-                phone.watched(false).await;
+            loop {
+                sleep(AWAKE).await;
+                if phone.agent.works.load(SeqCst) != turn {
+                    return;
+                }
+                match phone.agent.reel.film() {
+                    // Nadie va a detenerla: se guarda lo que haya.
+                    Some((film, _)) if film.expired() => drop(film::cut(&phone.app).await),
+                    Some(_) => {}
+                    None => return phone.watched(false).await,
+                }
             }
         });
     }
@@ -255,9 +266,13 @@ impl Phone {
 
     /// Pide algo a la interfaz, dueña del dispositivo, del tamaño y de lo que tapa el sitio.
     pub async fn ui(&self, code: &str) -> Result<Value> {
+        self.ui_for(30, code).await
+    }
+
+    async fn ui_for(&self, seconds: u64, code: &str) -> Result<Value> {
         let view = self.app.get_webview(&format!("phone-{}", self.id)).ok_or("The phone was closed")?;
         let params = json!({"expression": code, "awaitPromise": true, "returnByValue": true});
-        let out = timeout(Duration::from_secs(30), cdp::call(&view, "Runtime.evaluate", params)).await.map_err(|_| "MWAT's window did not respond")??;
+        let out = timeout(Duration::from_secs(seconds), cdp::call(&view, "Runtime.evaluate", params)).await.map_err(|_| "MWAT's window did not respond")??;
         match out.get("exceptionDetails") {
             Some(details) => Err(thrown(details)),
             None => Ok(out["result"]["value"].clone()),
@@ -310,7 +325,7 @@ impl Reply {
 /// Una llamada en curso.
 pub struct Call {
     app: AppHandle,
-    /// Carpeta desde la que se entienden las rutas relativas.
+    /// Carpeta desde la que se entienden las rutas relativas. Vacía si quien llama no trabaja en ninguna.
     folder: PathBuf,
     news: mpsc::UnboundedSender<Value>,
 }
@@ -322,14 +337,20 @@ impl Call {
     }
 
     fn path(&self, path: &str) -> PathBuf {
-        let path = Path::new(path);
-        if path.is_absolute() { path.into() } else { self.folder.join(path) }
+        let home = || self.app.path().home_dir().unwrap_or_default();
+        self.path_in(path, if self.folder.as_os_str().is_empty() { home() } else { self.folder.clone() })
+    }
+
+    fn path_in(&self, path: &str, folder: PathBuf) -> PathBuf {
+        let path = path.replace('/', "\\");
+        if Path::new(&path).is_absolute() { path.into() } else { folder.join(path) }
     }
 
     /// Archivo donde guardar algo. `name` se usa si solo se dio una carpeta. No pisa lo que exista.
     fn output(&self, path: &str, name: &str, overwrite: bool) -> Result<PathBuf> {
-        let mut file = self.path(path);
         let kind = name.rsplit('.').next().unwrap_or_default();
+        let folder = if self.folder.as_os_str().is_empty() { self.app.state::<App>().media(kind) } else { self.folder.clone() };
+        let mut file = self.path_in(path, folder);
         if path.is_empty() || path.ends_with(['/', '\\']) || file.is_dir() {
             file.push(name);
         }
@@ -503,6 +524,10 @@ tools! {
     "clear_site_data" => info::clear(Clear),
     "performance" => info::performance(Performance),
     "check" => info::check(Check),
+    "record_start" => film::start(Start),
+    "caption" => film::caption(Caption),
+    "camera" => film::camera(Camera),
+    "record_stop" => film::stop(Stop),
 }
 
 #[derive(Deserialize)]

@@ -109,6 +109,19 @@ export const PERMISSIONS = {
   clipboard: ["clipboard", "Portapapeles", "quiere leer el portapapeles"],
 };
 
+/** Lo que dice un aviso de la página: alert(), confirm(), prompt(), un permiso o salir sin guardar. */
+export function wording({ kind, url, message, value, permission }) {
+  const permit = PERMISSIONS[permission];
+  let host = "";
+  try { ({ host } = new URL(url)); } catch {}
+  const title = kind === "leave" ? "¿Salir de esta página?" : `${host || "La página"} ${permit ? permit[2] : "dice"}`;
+  const [accept, refuse] = permit ? ["Permitir", "No permitir"] : kind === "leave" ? ["Salir", "Quedarse"] : ["Aceptar", "Cancelar"];
+  return {
+    title, accept, refuse: kind === "alert" ? undefined : refuse, value: kind === "prompt" ? value : undefined,
+    text: permit ? "" : kind === "leave" ? "Puede que no se guarden los cambios." : message,
+  };
+}
+
 /** Latitud y longitud como las copia un mapa: «-33.4489, -70.6693». */
 export function coordinates(text) {
   const [, latitude, longitude] = /^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(text)?.map(Number) ?? [];

@@ -22,10 +22,13 @@ function fromHex(hex) {
   return [(Math.atan2(y, x) * 180) / Math.PI, Math.min(0.18, Math.hypot(x, y))];
 }
 
+/** Matiz y saturación de un tono. */
+export const hueOf = (tone) => (/^#[\da-f]{6}$/i.test(tone) ? fromHex(tone) : (TONES[tone] ?? TONES.neutral).slice(1));
+
 /** Tiñe un elemento y lo que contiene. */
 export function setTone(node, tone) {
   node.classList.add("tone");
-  const [h, c] = /^#[\da-f]{6}$/i.test(tone) ? fromHex(tone) : (TONES[tone] ?? TONES.neutral).slice(1);
+  const [h, c] = hueOf(tone);
   node.style.setProperty("--h", h.toFixed(1));
   node.style.setProperty("--c", c.toFixed(3));
   node.style.setProperty("--n", c < 0.03 ? 1 : 0);

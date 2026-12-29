@@ -230,11 +230,13 @@ pub async fn configure(call: &Call, a: Configure) -> Result<Reply> {
     });
     let before = phone.record().address;
     *phone.agent.seen.lock().unwrap() = Default::default();
+    let scene = phone.scene("configure");
     let reloaded = phone.ui(&format!("mwat.configure({change})")).await? == true;
     if reloaded {
         phone.arrive().await;
     }
     phone.settle().await;
+    drop(scene);
     let mut said = format!("\"{}\": {}.", phone.record().name, summary(&state(&phone).await?));
     if reloaded {
         said += " The page was reloaded so it notices the new device.";

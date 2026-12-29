@@ -81,16 +81,19 @@
     return best;
   };
   const position = (s = mainScroller()) => ({ at: Math.round(s.scrollTop), max: Math.max(0, Math.round(s.scrollHeight - s.clientHeight)), view: s.clientHeight, x: Math.round(s.scrollLeft), maxX: Math.max(0, Math.round(s.scrollWidth - s.clientWidth)) });
-  /** Espera a que un elemento deje de moverse. */
-  const still = async (read, most = 1600) => {
-    let last = "", same = 0;
-    for (const end = performance.now() + most; performance.now() < end && same < 3; ) {
+  /** Espera a que algo deje de moverse. Un desplazamiento suave tarda en arrancar: necesita más calma. */
+  const still = async (read, { most = 1600, calm = 40 } = {}) => {
+    let last = "", since = performance.now();
+    for (const end = since + most; performance.now() < end; ) {
       await frame();
       const now = JSON.stringify(read());
-      same = now === last ? same + 1 : 0;
-      last = now;
+      if (now !== last) { last = now; since = performance.now(); }
+      else if (performance.now() - since >= calm) return;
     }
   };
+  const SMOOTH = { most: 3000, calm: 160 };
+  /** Dónde está algo, también lo que aún no se ve o lo que está dentro de un marco. */
+  const place = (node) => [offset(node.ownerDocument.defaultView), boxes(node).slice(0, 3)];
 
   return {
     describe() { return describe(this); },
@@ -116,11 +119,11 @@
         }
         return { cover };
       };
-      await still(() => shown());
+      await still(() => place(node));
       let at = spot();
       if (at.x === undefined || shown()[0].part < .6) {
         element(node).scrollIntoView({ block: "center", inline: "center", behavior: smooth ? "smooth" : "instant" });
-        await still(() => shown());
+        await still(() => place(node), smooth ? SMOOTH : {});
         at = spot();
       }
       if (at.x !== undefined) return { ...at, what: describe(this) };
@@ -179,19 +182,19 @@
       if (to) {
         const s = mainScroller();
         s.scrollTo({ top: to === "top" ? 0 : s.scrollHeight, behavior });
-        await still(position, 2600);
+        await still(position, SMOOTH);
         return position();
       }
       const e = element(this);
       e.scrollIntoView({ block: "center", inline: "nearest", behavior });
-      await still(() => boxes(this).slice(0, 1), 2600);
+      await still(() => place(this), smooth ? SMOOTH : {});
       return { ...position(scroller(e) ?? mainScroller()), what: describe(this) };
     },
     position: () => position(),
     /** Lo que se desplaza al arrastrar en un punto de la pantalla. */
     mover(x, y) { const v = visualViewport, hit = under(window, v.offsetLeft + x / v.scale, v.offsetTop + y / v.scale); return (hit && scroller(hit)) ?? mainScroller(); },
     /** Posición de algo que se desplaza, cuando deja de moverse. */
-    async rest() { await still(() => position(this), 2600); return position(this); },
+    async rest() { await still(() => position(this), { most: 2600, calm: 60 }); return position(this); },
     /** Dónde apoyar el dedo para arrastrarlo hacia (dx, dy), y cuánto puede recorrer. Con un elemento, dentro de él.
      *  Sin él, donde el arrastre mueva la página y no un mapa o una lista de dentro. */
     grip(dx, dy) {
@@ -228,11 +231,22 @@
     async zone() {
       const e = element(this);
       if (!boxes(this).length) return { problem: "has no visible area" };
-      if (!visible(this).some((r) => r.part > .98)) { e.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); await still(() => boxes(this)); }
+      if (!visible(this).some((r) => r.part > .98)) { e.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); await still(() => place(this)); }
       const at = offset(e.ownerDocument.defaultView), all = boxes(this);
       const left = Math.min(...all.map((r) => r.left)) + at.x, top = Math.min(...all.map((r) => r.top)) + at.y;
       const right = Math.max(...all.map((r) => r.right)) + at.x, bottom = Math.max(...all.map((r) => r.bottom)) + at.y;
       return { x: left + scrollX, y: top + scrollY, w: right - left, h: bottom - top, what: describe(this) };
+    },
+    /** Lo que se ve de un elemento en la pantalla, tras traerlo a la vista. */
+    async frame(smooth) {
+      if (!boxes(this).length) return { problem: "has no visible area" };
+      if (!visible(this).some((r) => r.part > .9)) element(this).scrollIntoView({ block: "center", inline: "center", behavior: smooth ? "smooth" : "instant" });
+      await still(() => place(this), smooth ? SMOOTH : {});
+      const v = visualViewport, all = visible(this);
+      if (!all.length) return { problem: "can't be scrolled into view" };
+      const left = Math.min(...all.map((r) => r.left)), top = Math.min(...all.map((r) => r.top));
+      const right = Math.max(...all.map((r) => r.left + r.w)), bottom = Math.max(...all.map((r) => r.top + r.h));
+      return { x: (left - v.offsetLeft) * v.scale, y: (top - v.offsetTop) * v.scale, w: (right - left) * v.scale, h: (bottom - top) * v.scale, what: describe(this) };
     },
     /** Pide ya las imágenes que se cargarían al llegar a ellas. */
     async eager() {

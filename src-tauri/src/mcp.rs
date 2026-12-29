@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use std::{
     collections::HashMap,
     io::{BufRead, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{exit, Command, Stdio},
     sync::{Arc, Mutex},
     time::Duration,
@@ -252,7 +252,7 @@ impl Server {
 
     /// Pasa la llamada a la app y espera su respuesta, reenviando el progreso.
     async fn call(&self, tool: &str, params: &Value) -> Result<Value> {
-        let folder = std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
+        let folder = std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from).or_else(|| std::env::current_dir().ok()).filter(|f| usable(f)).unwrap_or_default();
         let args = params.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or(json!({}));
         let client = self.client.lock().unwrap().clone();
         let request = json!({"tool": tool, "args": args, "folder": folder, "client": client});
@@ -311,6 +311,17 @@ fn launch() -> std::io::Result<()> {
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
 }
 
+/// Si una carpeta de trabajo sirve para guardar cosas. Las apps de escritorio arrancan sus servidores
+/// en su propia carpeta o en las de Windows, donde nadie las buscaría.
+fn usable(folder: &Path) -> bool {
+    let under = |name: &str, rest: &str| std::env::var_os(name).is_some_and(|base| {
+        let base = Path::new(&base).join(rest).to_string_lossy().to_lowercase();
+        folder.to_string_lossy().to_lowercase().starts_with(base.trim_end_matches('\\'))
+    });
+    let own = under("SystemRoot", "") || under("ProgramFiles", "") || under("ProgramFiles(x86)", "");
+    folder.parent().is_some() && !own && !under("LOCALAPPDATA", "AnthropicClaude") && !under("LOCALAPPDATA", "Packages")
+}
+
 fn identity() -> Value {
     json!({"name": "mwat", "title": "MWAT · Mobile Web App Tester", "version": env!("CARGO_PKG_VERSION"), "websiteUrl": env!("CARGO_PKG_REPOSITORY")})
 }
@@ -334,4 +345,20 @@ fn reply(id: Value, result: std::result::Result<Value, Failure>) {
             json!({"jsonrpc": "2.0", "id": id, "error": error})
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carpetas_de_trabajo() {
+        let local = std::env::var("LOCALAPPDATA").unwrap();
+        for bad in [r"C:\Windows\System32".to_string(), r"c:\program files\WindowsApps\Claude_1.0_x64\app".into(), format!(r"{local}\AnthropicClaude\app-1.0"), format!(r"{local}\Packages\Claude_x\LocalCache"), r"C:\".into(), String::new()] {
+            assert!(!usable(Path::new(&bad)), "{bad}");
+        }
+        for good in [r"C:\Users\ana\tienda".to_string(), r"D:\web".into(), format!(r"{local}\Temp\prueba")] {
+            assert!(usable(Path::new(&good)), "{good}");
+        }
+    }
 }

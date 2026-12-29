@@ -175,6 +175,14 @@ export function frameSvg(d, g, { landscape, full, dark, host = "", time = "9:41"
     </g>${cutout ? cutoutSvg(d, g, landscape) : ""}</g></svg>`;
 }
 
+/** Lo que se ve de la pantalla: sin las esquinas ni, si la página llega hasta arriba, la isla o cámara. */
+export function screenPath(d, g, full) {
+  const shape = new Path2D();
+  shape.roundRect(0, 0, g.W, g.H, d.radius);
+  if (full && g.hole) shape.roundRect(g.hole.x, g.hole.y, g.hole.w, g.hole.h, g.hole.r);
+  return shape;
+}
+
 /** Isla dinámica o cámara, en coordenadas de la pantalla. */
 export function cutoutSvg(d, g, landscape) {
   const h = g.hole;
