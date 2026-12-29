@@ -91,7 +91,7 @@ function wrap(c, text, width) {
   const rows = [];
   for (const paragraph of text.split("\n")) {
     let row = "";
-    for (const word of paragraph.split(/\s+/)) {
+    for (const word of paragraph.replace(/ ([—–-]) /g, "\u00a0$1 ").split(/[ \t]+/)) {
       const longer = row ? `${row} ${word}` : word;
       if (row && c.measureText(longer).width > width) { rows.push(row); row = word; } else row = longer;
     }

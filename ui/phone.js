@@ -184,7 +184,7 @@ async function pass({ ms, slide, sweep }) {
     show.push({ x: win.cx - size / 2, y: win.cy - size / 2, w: size, h: size, r: size / 2 }, ...sweep);
   }
   const { sharp = null, ...areas } = siteAreas(d, g, p.phone);
-  if (sharp !== density) await invoke("density", { scale: density = sharp });
+  if (sharp !== density) { await invoke("density", { scale: density = sharp }); resharpened = true; }
   await invoke("arrange", {
     layout: {
       size: [px(win.W), px(win.H)], center: [px(win.cx), px(win.cy)], bounds: area(bounds(show.slice(0, list.length + 1))),
@@ -197,6 +197,7 @@ async function pass({ ms, slide, sweep }) {
 }
 
 let applied = "";
+let resharpened = false;
 let density = null; // píxeles por cada píxel CSS al grabar; sin grabar, los del monitor
 async function applyView(d, g, zoom) {
   const view = {
@@ -204,7 +205,11 @@ async function applyView(d, g, zoom) {
     landscape: app.view.landscape, dark: isDark(app.prefs), os: d.os, model: d.model, insets: g.safe,
   };
   const key = JSON.stringify(view);
-  if (key === applied) return;
+  if (key === applied && !resharpened) return;
+  // Tras cambiar la densidad, el navegador a veces sigue dibujando con la escala de antes. Pedirle lo
+  // mismo no hace nada: hay que pasar por otro valor.
+  if (resharpened) await invoke("apply_view", { view: { ...view, zoom: zoom * 0.99 } });
+  resharpened = false;
   await invoke("apply_view", { view });
   applied = key;
 }

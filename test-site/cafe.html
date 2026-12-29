@@ -39,8 +39,8 @@
   .sizes label:has(:checked) { border-color: var(--brew); background: color-mix(in srgb, var(--brew) 13%, transparent); color: var(--brew); }
   .main { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 56px; border-radius: 28px; background: var(--brew); color: var(--brew-ink); font-weight: 650; font-size: 17px; }
   .main:active { filter: brightness(.94); }
-  #cart { position: fixed; inset: auto 20px calc(18px + env(safe-area-inset-bottom)); max-width: 520px; margin: auto; width: auto; justify-content: space-between; padding: 0 22px; background: var(--ink); color: var(--paper); box-shadow: 0 12px 30px rgb(40 20 5 / .35); translate: 0 160%; transition: translate .5s cubic-bezier(.3, 1.5, .5, 1); }
-  #cart.on { translate: 0; }
+  #cart { position: fixed; inset: auto 20px calc(18px + env(safe-area-inset-bottom)); max-width: 520px; margin: auto; width: auto; justify-content: space-between; padding: 0 22px; background: var(--ink); color: var(--paper); box-shadow: 0 12px 30px rgb(40 20 5 / .35); translate: 0 160%; visibility: hidden; transition: translate .5s cubic-bezier(.3, 1.5, .5, 1), visibility .5s; }
+  #cart.on { translate: 0; visibility: visible; }
   #cart b { display: grid; place-items: center; min-width: 27px; height: 27px; border-radius: 14px; background: var(--brew); color: var(--brew-ink); font-size: 14px; }
   #order li { display: flex; align-items: center; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--line); }
   #order ul { list-style: none; margin: 18px 0; padding: 0; } #order li svg { width: 64px; height: 56px; border-radius: 14px; background: var(--back); flex: none; }

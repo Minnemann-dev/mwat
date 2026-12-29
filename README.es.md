@@ -8,7 +8,7 @@
 
 Chrome lo hace desde hace años: aprietas F12, tocas el iconito del teléfono y eliges un dispositivo. Es gratis, ya lo tienes instalado y lo hizo gente a la que le pagan por eso.
 
-MWAT son 5.000 líneas de código que te ahorran esos dos clics. El teléfono flota sobre el escritorio y tiene un marco bonito. Está hecho en Rust, así que al menos es *slop* con la memoria casi segura.
+MWAT son 12.000 líneas de código que te ahorran esos dos clics. El teléfono flota sobre el escritorio y tiene un marco bonito. Está hecho en Rust, así que al menos es *slop* con la memoria casi segura.
 
 ![Un teléfono con una web, flotando sobre el escritorio, rodeado de tarjetas de cristal para el dispositivo, la red, los tonos y el rendimiento](docs/cards.jpg)
 
@@ -20,10 +20,37 @@ MWAT son 5.000 líneas de código que te ahorran esos dos clics. El teléfono fl
 - **Rendimiento de un vistazo.** Cuánto tarda en verse la página, qué tardaron el HTML, el CSS, el JavaScript, las imágenes y las APIs, y a qué API echarle la culpa.
 - **Un inspector.** Llamadas a APIs con cabeceras, payload, respuesta y cURL; consola, cookies y datos guardados. Las DevTools completas de Chromium están a un botón, porque ese problema también estaba resuelto.
 - **Capturas con el marco**, para convencer al cliente de que la web está lista.
+- **Videos de demostración.** Aprietas grabar, usas el teléfono y aprietas terminar. Sale un MP4 con el marco, los toques, acercamientos suaves y sin pausas incómodas, y un GIF si lo quieres.
+- **Permisos y GPS.** Permite, bloquea u olvida la ubicación, la cámara y lo demás, sitio por sitio. Pon el teléfono en Tokio, o quítale la señal y mira cómo se las arregla tu app.
+- **Un rebaño.** Con varios teléfonos abiertos puedes alinearlos, ajustarlos a la pantalla, minimizarlos todos o mantenerlos juntos: al mover o agrandar uno, se hace con todos.
+- **Una IA puede manejarlo.** Está más abajo. Iba a pasar igual.
 
 Trae iPhone, Galaxy, Pixel, Redmi y iPad mini, o la medida que escribas.
 
 ![El inspector junto al teléfono, con una lista de llamadas a APIs y una respuesta en JSON](docs/inspector.jpg)
+
+## Que lo haga Claude
+
+MWAT también es un servidor [MCP](https://modelcontextprotocol.io), así que una IA puede usar el teléfono: abrir páginas, tocar, escribir, desplazarse, hacer zoom, sacar capturas, leer la consola y las llamadas a APIs, cambiar de dispositivo, de red o de permisos, clonar teléfonos y grabar el resultado. Ahora el *slop* se prueba solo.
+
+> Prueba el registro en localhost:3000 con la ubicación bloqueada y graba una demo de 20 segundos de cuando todo sale bien.
+
+![Demo grabada con MWAT: un teléfono pide un café mientras los rótulos explican cada paso](docs/demo.gif)
+
+Ese café lo pidió un script, con las mismas herramientas que recibe Claude. Nadie lo editó.
+
+**Claude Code.** Instala MWAT, abre las tarjetas, aprieta *Claude* y luego *Conectar*. Eso es todo. O usa el plugin, que añade las skills `/mwat:test` y `/mwat:demo`:
+
+```
+claude plugin marketplace add Minnemann-dev/mwat
+claude plugin install mwat@mwat
+```
+
+**Claude Desktop.** En el mismo sitio, *Crear extensión*. Genera el archivo `MWAT.mcpb`: arrástralo a la ventana de Claude y pulsa Instalar.
+
+**Cualquier otra que hable MCP.** *Copiar configuración*, y pégala donde la pida tu herramienta. El comando es `mwat.exe mcp`. De verdad solo está probado con Claude Code; la extensión de Claude Desktop pasa su validador, que es lo que dicen todas antes de fallar.
+
+Mientras la IA trabaja, la cápsula sobre el teléfono dice qué está haciendo, y *Detener* la detiene. La IA usa el mismo teléfono que tú, con tus sesiones dentro. Si eso te preocupa, bien: dale un clon que empiece desde cero.
 
 ## ¿Deberías usarlo?
 
@@ -32,6 +59,7 @@ Trae iPhone, Galaxy, Pixel, Redmi y iPad mini, o la medida que escribas.
 | Ver cómo queda tu web en un teléfono | Las DevTools de Chrome. En serio |
 | Saber por qué falla en Safari | Un iPhone de verdad. Esto es Chromium disfrazado de iPhone |
 | Estar en tres cuentas a la vez | Está bien, MWAT |
+| Que una IA recorra tu web mientras vas por un café | MWAT, por desgracia |
 | Mirar un teléfono en la pantalla con otro en la mano | MWAT. Sin juzgar |
 
 ## Instalar
@@ -60,6 +88,9 @@ Escribe una dirección. Para un proyecto local basta el puerto: `3000` abre `htt
 | Pantalla completa, como una web instalada | *Pantalla completa* | F11 |
 | Agrandar, achicar o ajustar a la pantalla | *Tamaño* | Ctrl con +, − o 0 |
 | Clonar | *Clonar* | Ctrl+D |
+| Alinear, ajustar o minimizar todos | Tarjeta *Teléfonos*, con dos o más abiertos | |
+| Moverlos y agrandarlos como uno solo | *Mantener juntos* | |
+| Grabar un video | *Grabar*, y *Terminar* sobre el teléfono | |
 | Abrir el inspector, o las DevTools completas | *Inspector* | F12, Ctrl+Mayús+I |
 | Cerrar | ✕ sobre el teléfono | Ctrl+W |
 
@@ -73,12 +104,13 @@ Esta es la parte seria.
 
 - El motor es Chromium. Simula la pantalla, el táctil y el user agent, **no los fallos que solo existen en Safari**.
 - La altura de las barras del navegador es aproximada. En un teléfono cambia con la versión y al desplazarse.
+- Los videos no tienen sonido.
 - Los enlaces que abren otra pestaña o ventana se cargan en el mismo teléfono. Los inicios de sesión que dependen de una ventana emergente pueden fallar.
 - La lista de APIs no incluye iframes de otros dominios ni service workers. Las DevTools completas sí.
 - Los clones no copian la caché ni los service workers. Si tu servidor admite una sola sesión por cuenta, el clon puede cerrar la original.
 - `sessionStorage` se pierde al cerrar un teléfono, como en cualquier navegador.
 - El cristal necesita Windows 11 con los efectos de transparencia activados. Si no, las tarjetas son opacas. Nadie lo ha probado en Windows 10.
-- Las capturas, las cookies y los comandos *cURL* pueden contener datos privados. Mira antes de pegar.
+- Las capturas, los videos, las cookies y los comandos *cURL* pueden contener datos privados. Mira antes de pegar.
 
 ## Desarrollo
 
@@ -87,12 +119,16 @@ cd src-tauri; cargo run          # abrir la app
 cd src-tauri; cargo test         # pruebas
 node test/plan.mjs               # posiciones del teléfono y las tarjetas
 node test/look.mjs               # contraste del texto en todos los tonos (usa Edge)
+node test/timeline.mjs           # cómo se edita una grabación
+node test/video.mjs              # archivos MP4 y GIF (usa Edge)
 node test-site/server.mjs        # sitio de prueba en http://localhost:4599
 ```
 
 Para añadir un teléfono, agrega una línea en `src-tauri/src/devices.rs`.
 
 El sitio se carga en un webview sin permisos sobre la app. Cada comando nuevo debe declararse en `src-tauri/build.rs` y en `src-tauri/capabilities/`; si no, nada puede llamarlo.
+
+Las herramientas de la IA se describen en `src-tauri/src/agent/tools.json` y sus skills están en `claude/skills`.
 
 Los ajustes y las sesiones están en `%LOCALAPPDATA%\dev.mwat.app`. Con la variable `MWAT_HOME` se usa otra carpeta, para no tocar la tuya; `MWAT_SOLID` apaga el cristal.
 

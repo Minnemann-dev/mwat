@@ -237,8 +237,12 @@ impl Phone {
             }
             sleep(ms(12)).await;
         }
-        // Quieto un instante: si se soltara en movimiento, la página seguiría sola por inercia.
-        sleep(ms(90)).await;
+        // Si se soltara en movimiento, la página seguiría sola por inercia. No basta con esperar: el
+        // navegador mide la velocidad entre movimientos, así que hacen falta dos casi quietos.
+        for t in [0.999, 1.0] {
+            sleep(ms(50)).await;
+            self.touch("touchMove", &path(t)).await?;
+        }
         lift.done().await
     }
 
