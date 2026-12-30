@@ -78,7 +78,9 @@ export function mountCards(app, act, layout) {
     $("group").checked = app.prefs.group;
     $("share").checked = app.shared;
     $("together").hidden = app.phones.filter((p) => p.open).length < 2;
-    $("linked").hidden = !app.shared || $("together").hidden;
+    const alone = !app.shared || $("together").hidden;
+    // El enlace ocupa sitio en la etiqueta: hay que volver a medirla o el nombre se corta.
+    if ($("linked").hidden !== alone) { $("linked").hidden = alone; queueMicrotask(() => layout()); }
     $("clear").value = app.prefs.clear ?? PREFS.clear;
     $("clear").style.setProperty("--at", `${$("clear").value * 100}%`);
     $("clear").disabled = !app.glass;
