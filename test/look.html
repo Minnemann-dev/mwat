@@ -13,6 +13,9 @@ const paint = (layers) => { for (const l of layers) { c.fillStyle = css(l); c.fi
 const light = ([r, g, b]) => [r, g, b].map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
 const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
+// El cristal de Windows, tal como lo adapta src-tauri/src/tone.rs. La saturación no cambia estos fondos.
+const CURVE = { dark: [-0.43, 0.86, 0], light: [0.5, 0, 0.5] };
+const adapt = (color, theme) => { const [a, b, c] = CURVE[theme]; return `rgb(${paint([color]).slice(0, 3).map((v) => 255 * (a * (v / 255) ** 2 + b * (v / 255) + c)).join(" ")})`; };
 const alpha = (color, part) => `oklch(from var(${color}) l c h / ${part})`;
 const zone = [alpha("--tint", "var(--rim)"), alpha("--tint", "var(--zone)")];
 const dense = [alpha("--tint", "var(--text)")], sheet = [alpha("--tint", "var(--veil)")];
@@ -30,10 +33,9 @@ const tones = [...Object.keys(TONES), "#ff0000", "#00ff00", "#0000ff", "#ffff00"
 const worst = {};
 for (const theme of ["dark", "light"]) for (const tone of tones) for (const clear of [0, PREFS.clear / 2, PREFS.clear, 0.6, 1]) for (const glass of [true, false]) {
   applyLook(tone, { theme, clear }, glass);
-  for (const back of ["#fff", "#000", "#f00", "#0f0", "#00f"]) for (const [name, layers, ink, min = 4.5] of CASES) {
-    // Lo que va directamente sobre el cristal solo se garantiza hasta la transparencia de fábrica.
-    if (glass && clear > PREFS.clear && (layers[0] === zone[0] || layers === dense || (layers[0] === dense[0] && !layers.some((l) => l.includes("--sheet"))))) continue;
-    const under = paint([back, ...layers]);
+  for (const back of ["#fff", "#808080", "#000", "#f00", "#0f0", "#00f", "#ff0"]) for (const [name, layers, ink, min = 4.5] of CASES) {
+    // Las hojas van sobre la página, no sobre el cristal.
+    const under = paint([glass && layers[0] !== sheet[0] ? adapt(back, theme) : back, ...layers]);
     const value = contrast(paint([ink]), under);
     const key = `${theme === "dark" ? "oscuro" : "claro"} · ${name} · ${ink.slice(6, -1)}`;
     if (!(worst[key]?.value <= value)) worst[key] = { value, min, tone, clear, back };

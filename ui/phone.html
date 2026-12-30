@@ -27,6 +27,7 @@
 
 <header id="tag" class="glass capsule"><i class="dot"></i><strong id="name" role="button" tabindex="0" title="Cambiar el nombre"></strong><input id="rename" maxlength="40" spellcheck="false" autocomplete="off" aria-label="Nombre del teléfono" hidden>
   <span id="task" data-icon="sparkles" hidden><span id="doing" role="status"></span></span><time id="tape" hidden></time><button id="halt" type="button" hidden></button>
+  <button id="linked" class="round" data-do="unshare" data-icon="link" title="Comparte toques y texto con los demás teléfonos. Pulsa para dejar de hacerlo" aria-label="Dejar de compartir toques y texto" hidden></button>
   <button id="minimize" class="plain round" data-icon="minus" title="Minimizar" aria-label="Minimizar"></button>
   <button id="close" class="plain round" data-do="close" data-icon="x" title="Cerrar (Ctrl+W)" aria-label="Cerrar"></button>
 </header>
@@ -61,6 +62,7 @@
     <div id="tone"></div>
     <label class="row"><span>Transparencia</span><input id="clear" type="range" min="0" max="1" step="0.05"></label>
     <div class="pick" id="theme" role="radiogroup" aria-label="Tema"><button data-value="auto">Automático</button><button data-value="light">Claro</button><button data-value="dark">Oscuro</button></div>
+    <small id="version"></small>
   </div></section>
 </div>
 
@@ -85,6 +87,7 @@
     <ul id="phones"></ul>
     <div id="together" hidden>
       <label class="row" title="Al mover, cambiar de tamaño o minimizar uno, se hace con todos"><span>Mantener juntos</span><input id="group" class="switch" type="checkbox" role="switch"></label>
+      <label class="row" title="Lo que tocas o escribes en uno se repite en los demás, sobre el mismo elemento"><span>Compartir toques y texto</span><input id="share" class="switch" type="checkbox" role="switch"></label>
       <div class="pick"><button type="button" data-do="align" title="Ponerlos en fila">Alinear</button><button type="button" data-do="fit-all" title="Ponerlos en fila, tan grandes como quepan">Ajustar</button><button type="button" data-do="minimize-all" title="Minimizarlos todos; al volver uno, vuelven todos">Minimizar</button></div>
     </div>
   </div></section>

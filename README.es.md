@@ -23,6 +23,7 @@ MWAT son 12.000 líneas de código que te ahorran esos dos clics. El teléfono f
 - **Videos de demostración.** Aprietas grabar, usas el teléfono y aprietas terminar. Sale un MP4 con el marco, los toques, acercamientos suaves y sin pausas incómodas, y un GIF si lo quieres.
 - **Permisos y GPS.** Permite, bloquea u olvida la ubicación, la cámara y lo demás, sitio por sitio. Pon el teléfono en Tokio, o quítale la señal y mira cómo se las arregla tu app.
 - **Un rebaño.** Con varios teléfonos abiertos puedes alinearlos, ajustarlos a la pantalla, minimizarlos todos o mantenerlos juntos: al mover o agrandar uno, se hace con todos.
+- **Toques compartidos.** Lo que tocas, arrastras o escribes en un teléfono se repite en los demás, sobre el mismo elemento aunque sean de otro modelo. Un solo error, en todas las pantallas a la vez.
 - **Una IA puede manejarlo.** Está más abajo. Iba a pasar igual.
 
 Trae iPhone, Galaxy, Pixel, Redmi y iPad mini, o la medida que escribas.
@@ -96,12 +97,16 @@ Escribe una dirección. Para un proyecto local basta el puerto: `3000` abre `htt
 | Clonar | *Clonar* | Ctrl+D |
 | Alinear, ajustar o minimizar todos | Tarjeta *Teléfonos*, con dos o más abiertos | |
 | Moverlos y agrandarlos como uno solo | *Mantener juntos* | |
+| Tocar y escribir en todos a la vez | *Compartir toques y texto* | |
+| Saber qué versión tienes | Al pie de la tarjeta de los tonos | |
 | Grabar un video | *Grabar*, y *Terminar* sobre el teléfono | |
 | Abrir el inspector, o las DevTools completas | *Inspector* | F12, Ctrl+Mayús+I |
 | Cambiarle el nombre | Clic en el nombre, sobre el teléfono | |
 | Minimizar o cerrar | − y ✕ sobre el teléfono | Ctrl+W cierra |
 
 **Los clones** pueden empezar con tu sesión actual o desde cero. Lo primero copia todas las cookies y, del sitio abierto, localStorage, sessionStorage e IndexedDB. Al cerrar un clon su sesión se conserva; al borrarlo se elimina del disco.
+
+**Compartir toques y texto** busca en cada teléfono el mismo elemento, no la misma posición. Si no está, ese teléfono no toca nada y lo dice. También se comparten el desplazamiento, la dirección, atrás, recargar y las respuestas a los avisos de la página; no los permisos, los archivos ni los iframes de otros dominios. Las contraseñas solo pasan entre teléfonos con el mismo sitio abierto, y nada de lo escrito se guarda. Mientras está activo se ve un enlace junto al nombre: al pulsarlo se apaga. También se apaga al cerrar la app.
 
 **El rendimiento** usa el LCP, el momento en que aparece el contenido principal, con los [límites de Google](https://web.dev/articles/defining-core-web-vitals-thresholds): rápida hasta 2,5 segundos y lenta desde 4.
 
@@ -117,7 +122,7 @@ Esta es la parte seria.
 - La lista de APIs no incluye iframes de otros dominios ni service workers. Las DevTools completas sí.
 - Los clones no copian la caché ni los service workers. Si tu servidor admite una sola sesión por cuenta, el clon puede cerrar la original.
 - `sessionStorage` se pierde al cerrar un teléfono, como en cualquier navegador.
-- El cristal necesita Windows 11 con los efectos de transparencia activados. Si no, las tarjetas son opacas. Con la transparencia muy alta, el texto puede costar de leer según lo que haya detrás. Nadie lo ha probado en Windows 10.
+- El cristal necesita Windows 11 con los efectos de transparencia activados. Si no, las tarjetas son opacas. El tema oscuro oscurece lo que haya detrás si es muy claro, y el claro lo aclara si es oscuro: así se lee el texto con cualquier transparencia. Nadie lo ha probado en Windows 10.
 - Las capturas, los videos, las cookies y los comandos *cURL* pueden contener datos privados. Mira antes de pegar.
 
 ## Desarrollo

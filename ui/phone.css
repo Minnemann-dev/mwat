@@ -48,6 +48,7 @@ i { font-style: normal; }
 #tag { gap: 8px; padding: 0 14px; width: max-content; max-width: 320px; }
 #tag strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tag .round { margin: 0 -4px; }
+#tag #linked { width: 26px; min-height: 26px; margin: 0 -2px; background: var(--accent); color: var(--on-accent); } #linked .icon { width: 15px; height: 15px; }
 #tag #close { margin-right: -10px; }
 /* Mientras una IA trabaja o se graba, la cápsula no cambia de ancho: el botón no debe escaparse del mouse. */
 #tag.busy { width: 380px; max-width: none; } #tag.busy.first .dot, #tag.busy.first #name { display: none; }
@@ -106,6 +107,7 @@ i { font-style: normal; }
 #watch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #clear { flex: 0 0 132px; }
 #card-look .zone { gap: 11px; padding-top: 13px; }
+#version { margin: -3px 0 -4px; text-align: center; font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; }
 
 .card .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 5px; }
 .actions button { flex-direction: column; gap: 5px; min-height: 60px; padding: 0; font-size: 12px; border-radius: 15px; }

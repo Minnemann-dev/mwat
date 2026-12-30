@@ -29,6 +29,7 @@ const app = {
   shown: "", // dirección de la página a la vista; `url` puede ser la que se está abriendo
   loaded: false, // hay una página a la vista
   open: false, // tarjetas desplegadas
+  shared: start.shared, // toques y texto se repiten en los demás teléfonos
   scale: 1,
 };
 const customDevice = () => ({ id: "custom", name: "A medida", os: "custom", cutout: "none", radius: 18, status: 0, model: "", body: "#5a5d66", ...app.view.custom });
@@ -199,7 +200,7 @@ async function pass({ ms, slide, sweep }) {
     layout: {
       size: [px(win.W), px(win.H)], center: [px(win.cx), px(win.cy)], bounds: area(bounds(show.slice(0, list.length + 1))),
       show: show.map((r) => area(grow(r, MARGIN))), panes: app.glass ? list.map(([id, r]) => ({ id, area: area(r) })) : [],
-      ms, slide, ...areas,
+      dark: isDark(app.prefs), ms, slide, ...areas,
     },
   });
   // Una página colgada no contesta: no debe detener la interfaz.
@@ -381,10 +382,11 @@ async function hide() {
   invoke("focus", { site: true });
 }
 
-const showAddress = (options = {}) => show("address", { value: app.url, recent: app.prefs.recent, go, ...options });
+const showAddress = (options = {}) => show("address", { value: app.url, recent: app.prefs.recent, go: (address) => go(address, true), ...options });
 
-async function go(address) {
-  const url = await invoke("navigate", { address });
+/** `share`: la pidió el usuario, y los teléfonos que comparten toques también deben abrirla. */
+async function go(address, share = false) {
+  const url = await invoke("navigate", { address, share });
   app.url = url;
   app.prefs.recent = [url, ...app.prefs.recent.filter((u) => u !== url)].slice(0, 12);
   savePrefs();
@@ -449,6 +451,8 @@ webview.listen("dialog", ({ payload }) => {
   if (!sheet) invoke("focus", { site: true });
 });
 webview.listen("loading", ({ payload }) => body.toggle("loading", payload));
+webview.listen("share", ({ payload }) => { app.shared = payload; layout(); });
+webview.listen("notice", ({ payload }) => say(payload, true));
 webview.listen("auto-reloaded", () => say("Recargado al guardar"));
 
 // --- Permisos ----------------------------------------------------------------
@@ -554,8 +558,8 @@ const actions = {
   full: () => set({ full: !app.view.full }),
   back: () => invoke("history_go", { delta: -1 }),
   forward: () => invoke("history_go", { delta: 1 }),
-  reload: () => app.url && invoke("reload", { hard: false }),
-  "reload-hard": () => app.url && invoke("reload", { hard: true }),
+  reload: () => app.url && invoke("reload", { hard: false, share: true }),
+  "reload-hard": () => app.url && invoke("reload", { hard: true, share: true }),
   inspector: () => invoke("open_inspector"),
   devtools: () => invoke("open_devtools"),
   bigger: () => zoomBy(1),
@@ -563,6 +567,8 @@ const actions = {
   fit: () => (grouped() ? actions["fit-all"]() : set({ zoom: "fit" })),
   align: () => invoke("group_align", { fit: false }),
   "fit-all": () => invoke("group_align", { fit: true }),
+  share: (on) => invoke("share", { on }),
+  unshare: () => invoke("share", { on: false }),
   "minimize-all": () => invoke("group_minimize"),
   close: () => native.close(),
   clone: () => show("clone", {
@@ -572,7 +578,7 @@ const actions = {
   /** El sitio cambió de user agent o densidad, que solo se aplican del todo al recargar. */
   async device(id) {
     await set({ device: id });
-    if (app.loaded) await invoke("reload", { hard: false });
+    if (app.loaded) await invoke("reload", { hard: false, share: false });
   },
   async custom(size) {
     app.view.custom = size;
@@ -645,7 +651,7 @@ $("rename").onkeydown = (e) => {
   renamed(e.key === "Enter");
 };
 $("minimize").onclick = () => native.minimize();
-$("bar").onsubmit = attempt(async (e) => { e.preventDefault(); $("url").blur(); await go($("url").value); });
+$("bar").onsubmit = attempt(async (e) => { e.preventDefault(); $("url").blur(); await go($("url").value, true); });
 $("url").onfocus = () => { $("url").value = app.url; $("url").select(); };
 $("url").onblur = () => { $("url").value = sheets.short(app.url); };
 addEventListener("keydown", (e) => {
@@ -696,7 +702,7 @@ const control = {
     await running;
     return app.loaded;
   },
-  go,
+  go: (address) => go(address),
   locate,
   permits: readPermits,
   stamp,
@@ -742,7 +748,7 @@ const control = {
     if (landscape != null && landscape !== app.view.landscape) await rotate();
     if (open != null) await toggle(open);
     if (!app.loaded || before === JSON.stringify(current())) return false;
-    await invoke("reload", { hard: false });
+    await invoke("reload", { hard: false, share: false });
     return true;
   },
 };
@@ -768,6 +774,7 @@ setInterval(() => layout(), 30000); // reloj de la barra de estado
 // --- Arranque ----------------------------------------------------------------
 
 paintIcons();
+$("version").textContent = `MWAT ${start.version}`;
 const cards = mountCards(app, actions, layout);
 if (stopped) status();
 const live = mountLive($("live"), () => geometry(current(), app.view.landscape, app.view.full).site);

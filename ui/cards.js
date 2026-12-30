@@ -42,6 +42,7 @@ export function mountCards(app, act, layout) {
   const network = picker("network", (v) => act.network(v));
   $("watch").onclick = act.watch;
   $("group").onchange = (e) => act.prefs({ group: e.target.checked });
+  $("share").onchange = (e) => act.share(e.target.checked);
   $("on-top").onchange = (e) => act.onTop(e.target.checked);
 
   // Aspecto
@@ -75,7 +76,9 @@ export function mountCards(app, act, layout) {
     $("fit").setAttribute("aria-pressed", app.view.zoom === "fit");
     $("on-top").checked = app.onTop;
     $("group").checked = app.prefs.group;
+    $("share").checked = app.shared;
     $("together").hidden = app.phones.filter((p) => p.open).length < 2;
+    $("linked").hidden = !app.shared || $("together").hidden;
     $("clear").value = app.prefs.clear ?? PREFS.clear;
     $("clear").style.setProperty("--at", `${$("clear").value * 100}%`);
     $("clear").disabled = !app.glass;

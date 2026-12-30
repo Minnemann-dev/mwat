@@ -51,6 +51,7 @@ const EVENTS: &[&str] = &[
     "Network.loadingFailed",
     "Runtime.consoleAPICalled",
     "Runtime.exceptionThrown",
+    "Runtime.bindingCalled",
     "Log.entryAdded",
     "Page.frameNavigated",
     "Page.navigatedWithinDocument",
@@ -68,6 +69,8 @@ pub struct App {
     phones: Mutex<HashMap<String, Arc<Phone>>>,
     pub control: agent::Control,
     pub hidden: Mutex<group::Hidden>,
+    /// Los teléfonos comparten toques y texto. No se recuerda: escribir en varias cuentas por olvido sale caro.
+    pub shared: AtomicBool,
     /// Carpeta de datos.
     pub home: PathBuf,
     /// Mientras se escriben los cambios en disco.
@@ -86,6 +89,7 @@ pub struct Phone {
     pub user_agent: Mutex<Value>,
     pub watching: Mutex<Option<(PathBuf, notify::RecommendedWatcher)>>,
     pub agent: agent::Side,
+    pub echo: agent::mirror::Echo,
     /// Sesión por copiar antes de mostrar nada.
     import: Mutex<Option<Session>>,
     /// Últimas cookies sin caducidad guardadas; `None` hasta que se repongan al abrir.
@@ -171,7 +175,7 @@ impl App {
     pub fn new(app: &AppHandle) -> Self {
         let folder = std::env::var_os("MWAT_HOME").map(PathBuf::from);
         let home = folder.clone().or_else(|| app.path().app_local_data_dir().ok()).unwrap_or_default();
-        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), control: Default::default(), hidden: Default::default(), writing: Default::default(), home, folder }
+        Self { store: Mutex::new(Store::load(home.join("phones.json"))), phones: Default::default(), control: Default::default(), hidden: Default::default(), shared: Default::default(), writing: Default::default(), home, folder }
     }
 
     /// Dónde se guardan los videos si no se dice otra cosa.
@@ -403,6 +407,7 @@ impl Phone {
                 dialogs::script_closed(&self.id);
                 self.asks(dialogs::current(&self.id));
             }
+            "Runtime.bindingCalled" => self.heard(&p),
             "Page.fileChooserOpened" => self.agent.chooser(&p),
             "Page.screencastFrame" => self.frame(&p),
             "Fetch.requestPaused" => self.later(|phone| async move {
@@ -470,6 +475,7 @@ impl Phone {
         for domain in ["Page", "Network", "Runtime", "Log"] {
             cdp::call(&site, &format!("{domain}.enable"), json!({})).await?;
         }
+        self.mirror().await;
         // La primera petición llega antes que `Page.frameNavigated`: hay que conocer ya el marco.
         let tree = cdp::call(&site, "Page.getFrameTree", json!({})).await?;
         let frame = tree["frameTree"]["frame"]["id"].as_str().unwrap_or_default();
@@ -579,6 +585,7 @@ pub async fn open(app: &AppHandle, id: &str, import: Option<Session>, quiet: boo
             user_agent: Default::default(),
             watching: Default::default(),
             agent: Default::default(),
+            echo: Default::default(),
             import: Mutex::new(import),
             kept: Default::default(),
             main_frame: Default::default(),

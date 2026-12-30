@@ -43,13 +43,14 @@
   {
     "name": "arrange_phones",
     "title": "Arrange the phones",
-    "description": "Tidy up all the open phones on the user's desktop at once. It only changes how the windows look, not the pages or your screenshots.",
+    "description": "Tidy up all the open phones on the user's desktop at once. Except for share, it only changes how the windows look, not the pages or your screenshots.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "layout": { "type": "string", "enum": ["align", "fit", "minimize", "restore"], "description": "align: side by side, keeping their size if they fit. fit: side by side, all as large as the screen allows. minimize or restore: all of them." },
         "window_zoom": { "type": "number", "description": "Same size for all, as a percentage from 40 to 150, without changing how they are placed." },
-        "group": { "type": "boolean", "description": "Keep them together from now on: moving, resizing or minimizing one does it to all." }
+        "group": { "type": "boolean", "description": "Keep them together from now on: moving, resizing or minimizing one does it to all." },
+        "share": { "type": "boolean", "description": "Share touches and text from now on: each tap, drag, scroll, key and address used in one phone is repeated in the others, on the same element even if the models differ. A phone without that element does nothing. Turn it off before typing something different in each phone." }
       },
       "additionalProperties": false
     },

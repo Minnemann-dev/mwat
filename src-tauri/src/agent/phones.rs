@@ -1,5 +1,5 @@
 //! Los teléfonos y sus condiciones: abrirlos, clonarlos, cambiar de dispositivo, de red o de permisos.
-use super::{outline, page, Call, Reply};
+use super::{mirror, outline, page, Call, Reply};
 use crate::{
     commands,
     devices::DEVICES, group,
@@ -10,7 +10,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{atomic::Ordering::SeqCst, Arc};
 use tauri::Manager;
 
 #[derive(Deserialize)]
@@ -60,6 +60,9 @@ pub async fn list(call: &Call, _: Nothing) -> Result<Reply> {
             (_, Value::Null) => format!("- \"{}\": opening. {place}", r.name),
             (_, s) => format!("- \"{}\": open. {}. {place}", r.name, summary(&s)),
         });
+    }
+    if call.app.state::<App>().shared.load(SeqCst) {
+        out.push("They share touches and text: what you do in one is repeated in the others. Turn it off with arrange_phones.".into());
     }
     Ok(out.join("\n").into())
 }
@@ -125,6 +128,7 @@ pub struct Arrange {
     layout: Option<String>,
     window_zoom: Option<f64>,
     group: Option<bool>,
+    share: Option<bool>,
 }
 
 pub async fn arrange(call: &Call, a: Arrange) -> Result<Reply> {
@@ -132,8 +136,8 @@ pub async fn arrange(call: &Call, a: Arrange) -> Result<Reply> {
     if a.window_zoom.is_some_and(|z| !(40.0..=150.0).contains(&z)) {
         return Err("window_zoom must be between 40 and 150.".into());
     }
-    if a.layout.is_none() && a.window_zoom.is_none() && a.group.is_none() {
-        return Err("Say what to do: layout, window_zoom or group.".into());
+    if a.layout.is_none() && a.window_zoom.is_none() && a.group.is_none() && a.share.is_none() {
+        return Err("Say what to do: layout, window_zoom, group or share.".into());
     }
     let mut said = vec![];
     if let Some(on) = a.group {
@@ -145,6 +149,10 @@ pub async fn arrange(call: &Call, a: Arrange) -> Result<Reply> {
         prefs["group"] = on.into();
         commands::save_prefs(call.app.clone(), prefs);
         said.push(if on { "The phones now move, resize and minimize together." } else { "Each phone moves on its own again." }.to_string());
+    }
+    if let Some(on) = a.share {
+        mirror::share(&call.app, on);
+        said.push(if on { "The phones now share touches and text: what is done in one is repeated in the others. Reports still speak only of the phone you use." } else { "Each phone gets only its own touches and text again." }.to_string());
     }
     if let Some(z) = a.window_zoom {
         group::zoom(&call.app, MAIN, |_| z / 100.0).await?;

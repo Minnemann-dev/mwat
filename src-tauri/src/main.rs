@@ -21,6 +21,7 @@ mod session;
 mod shape;
 mod single;
 mod store;
+mod tone;
 mod vault;
 mod watcher;
 mod wsl;
@@ -89,6 +90,7 @@ fn main() {
             commands::group_align,
             commands::group_zoom,
             commands::group_minimize,
+            commands::share,
             commands::focus,
             commands::density,
             commands::scrolled,
@@ -132,6 +134,7 @@ fn main() {
             commands::open_inspector,
             commands::open_devtools,
             commands::inspector_boot,
+            commands::inspector_glass,
             commands::inspector_clear,
             commands::inspector_options,
             commands::response_body,

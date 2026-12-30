@@ -10,7 +10,7 @@ How to work:
 Good to know:
 - alert, confirm, prompt and permission requests don't answer themselves: use dialog. Until then an alert freezes the page.
 - Refs belong to the page as you read it. If one is gone, read again. For repeated names use inside: tap "Delete" inside "Order 42".
-- For several accounts at once use clone_phone, and pass phone in every call. arrange_phones puts them side by side for the user.
+- For several accounts at once use clone_phone, and pass phone in every call. arrange_phones puts them side by side for the user, and with share repeats in all what you do in one.
 - configure changes the phone model, orientation, network and theme. permissions sets location, camera and GPS, also "GPS off".
 - When something fails, look at console and network before guessing. check and performance review a page quickly.
 - Use batch for sequences you already know.

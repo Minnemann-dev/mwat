@@ -17,7 +17,7 @@ use tokio::time::{sleep, timeout};
 
 const SCRIPT: &str = include_str!("page.js");
 
-fn ms(n: u64) -> Duration {
+pub(super) fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
@@ -375,16 +375,26 @@ impl Phone {
                     return Ok((guard, Some(felt["hit"].as_str().unwrap_or_default().into())));
                 }
             }
-            sleep(ms(hold.min(LONG))).await;
-            if hold >= LONG {
-                let android = self.user_agent.lock().unwrap()["userAgentMetadata"].is_object();
-                // Un aviso abierto por la propia pulsación deja la página detenida, y no es un fallo.
-                let _ = self.js(&format!("hold({}, {}, {android})", aim.x, aim.y)).await;
-                sleep(ms(hold - LONG)).await;
-            }
+            self.long_press(aim.x, aim.y, hold).await;
             lift.done().await?;
         }
         Ok((guard, None))
+    }
+
+    /// Mantiene el dedo ya puesto. Si es mucho rato, pasa lo que pasaría en un teléfono.
+    pub(super) async fn long_press(&self, x: f64, y: f64, hold: u64) {
+        sleep(ms(hold.min(LONG))).await;
+        if hold >= LONG {
+            let android = self.user_agent.lock().unwrap()["userAgentMetadata"].is_object();
+            // Un aviso abierto por la propia pulsación deja la página detenida, y no es un fallo.
+            let _ = self.js(&format!("hold({x}, {y}, {android})")).await;
+            sleep(ms(hold - LONG)).await;
+        }
+    }
+
+    /// Escribe letra a letra o, si es `whole`, de una vez, como al pegar.
+    pub(super) async fn write(&self, text: &str, whole: bool) -> Result<()> {
+        if whole { self.unless_asked(self.page("Input.insertText", json!({"text": text})).await) } else { self.letters(text).await }
     }
 
     /// Toca lo que se nombró. Si se mueve justo entonces, apunta otra vez.
@@ -495,14 +505,14 @@ impl Phone {
         lift.done().await
     }
 
-    async fn key(&self, name: &str) -> Result<()> {
+    pub(super) async fn key(&self, name: &str) -> Result<()> {
         let key = Key::parse(name)?;
         self.film("key", json!({}));
         self.unless_asked(self.page("Input.dispatchKeyEvent", key.event(true)).await)?;
         self.unless_asked(self.page("Input.dispatchKeyEvent", key.event(false)).await)
     }
 
-    async fn letters(&self, text: &str) -> Result<()> {
+    pub(super) async fn letters(&self, text: &str) -> Result<()> {
         let count = text.chars().count();
         // Un texto largo se pega de una vez; al grabar se escribe, pero sin eternizarse.
         if count > 400 {
@@ -748,10 +758,10 @@ impl Area {
 }
 
 /// Levanta los dedos aunque el gesto se abandone a medias.
-struct Lift<'a>(Option<&'a Phone>);
+pub(super) struct Lift<'a>(pub(super) Option<&'a Phone>);
 
 impl Lift<'_> {
-    async fn done(self) -> Result<()> {
+    pub(super) async fn done(self) -> Result<()> {
         self.end("touchEnd").await
     }
 
@@ -913,7 +923,7 @@ pub async fn navigate(call: &Call, a: Navigate) -> Result<Reply> {
         (None, Some(other)) => return Err(format!("Unknown action: {other}. Use back, forward, reload or hard_reload.")),
         _ => return Err("Give either url or action.".into()),
     };
-    travel(&call.phone(&a.phone).await?, way, a.screenshot).await
+    travel(&call.phone(&a.phone).await?, way, true, a.screenshot).await
 }
 
 enum Way {
@@ -925,13 +935,13 @@ enum Way {
 
 /// Vuelve a cargar la página sin caché y cuenta cómo quedó.
 pub async fn again(phone: &Arc<Phone>) -> Result<Reply> {
-    travel(phone, Way::Again(true), false).await
+    travel(phone, Way::Again(true), false, false).await
 }
 
 /// Abre una dirección. Sin ella, espera a la que el teléfono ya esté abriendo.
 pub async fn load(phone: &Arc<Phone>, url: Option<String>, screenshot: bool) -> Result<Reply> {
     if let Some(url) = url {
-        return travel(phone, Way::To(url), screenshot).await;
+        return travel(phone, Way::To(url), false, screenshot).await;
     }
     let _turn = phone.agent.turn.lock().await;
     let start = Instant::now();
@@ -949,7 +959,8 @@ pub async fn load(phone: &Arc<Phone>, url: Option<String>, screenshot: bool) -> 
     phone.tell(format!("At {address} \"{title}\"."), &address, screenshot).await
 }
 
-async fn travel(phone: &Arc<Phone>, way: Way, screenshot: bool) -> Result<Reply> {
+/// `share`: también los teléfonos que comparten toques.
+async fn travel(phone: &Arc<Phone>, way: Way, share: bool, screenshot: bool) -> Result<Reply> {
     let _turn = phone.agent.turn.lock().await;
     let _busy = phone.busy(match way {
         Way::To(_) => "Abre una dirección",
@@ -964,6 +975,9 @@ async fn travel(phone: &Arc<Phone>, way: Way, screenshot: bool) -> Result<Reply>
     let said = match way {
         Way::To(url) => {
             phone.ui(&format!("mwat.go({})", json!(url))).await?;
+            if share {
+                phone.spread(json!({"do": "go", "url": url}));
+            }
             "Opened the address."
         }
         Way::Step(delta) => {
@@ -971,6 +985,7 @@ async fn travel(phone: &Arc<Phone>, way: Way, screenshot: bool) -> Result<Reply>
             if !commands::step(phone, delta).await? {
                 return Err(format!("There is no page to go {name} to."));
             }
+            phone.spread(json!({"do": "step", "delta": delta}));
             done
         }
         Way::Again(hard) => {
@@ -978,6 +993,9 @@ async fn travel(phone: &Arc<Phone>, way: Way, screenshot: bool) -> Result<Reply>
                 return Err("No page is open in this phone. Give a url.".into());
             }
             commands::refresh(phone, hard).await?;
+            if share {
+                phone.spread(json!({"do": "reload", "hard": hard}));
+            }
             "Reloaded."
         }
     };
@@ -1326,6 +1344,7 @@ pub async fn write(call: &Call, a: Write) -> Result<Reply> {
                 return Err(format!("Nothing was typed: {problem}."));
             }
             if let Some(done) = state["done"].as_str() {
+                phone.spread_choice(&object).await;
                 return Ok(format!("{done}."));
             }
             // Tocarlo, y no solo enfocarlo, deja que la página reaccione como en un teléfono.
@@ -1599,7 +1618,8 @@ pub async fn dialog(call: &Call, a: Dialog) -> Result<Reply> {
         phone.film("answer", json!({"accept": reply.accept, "text": reply.text}));
         sleep(ms(450)).await;
     }
-    phone.reply(reply).await?;
+    phone.reply(reply.clone()).await?;
+    phone.share_reply(&question, &reply);
     phone.settle().await;
     drop(scene);
     let said = if question["kind"] == "permission" { if a.accept { "Allowed." } else { "Refused." } } else if a.accept { "Accepted." } else { "Dismissed." };

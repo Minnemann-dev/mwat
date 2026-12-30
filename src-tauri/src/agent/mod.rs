@@ -3,6 +3,7 @@
 //! lee la IA; lo que ve el usuario, en español.
 pub mod film;
 mod info;
+pub mod mirror;
 mod outline;
 mod page;
 mod phones;
@@ -21,7 +22,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU32, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -101,12 +102,14 @@ pub struct Side {
     metrics: Mutex<Value>,
     /// Veces que la IA hizo algo. Sirve para saber si dejó de trabajar.
     works: AtomicU32,
+    /// Está trabajando, o lo estuvo hace un momento.
+    awake: AtomicBool,
     pub reel: film::Reel,
 }
 
 impl Default for Side {
     fn default() -> Self {
-        Self { turn: Default::default(), question: Default::default(), loading: Default::default(), seen: Default::default(), zoom: Mutex::new(1.0), pinched: Mutex::new(1.0), veil: Default::default(), metrics: Default::default(), works: Default::default(), reel: Default::default() }
+        Self { turn: Default::default(), question: Default::default(), loading: Default::default(), seen: Default::default(), zoom: Mutex::new(1.0), pinched: Mutex::new(1.0), veil: Default::default(), metrics: Default::default(), works: Default::default(), awake: Default::default(), reel: Default::default() }
     }
 }
 
@@ -233,6 +236,7 @@ impl Phone {
     /// los tape otra ventana: si no, el navegador dejaría de dibujarlos.
     pub async fn wake(self: &Arc<Self>) {
         let turn = self.agent.works.fetch_add(1, SeqCst) + 1;
+        self.agent.awake.store(true, SeqCst);
         self.watched(true).await;
         let phone = self.clone();
         tauri::async_runtime::spawn(async move {
@@ -245,10 +249,19 @@ impl Phone {
                     // Nadie va a detenerla: se guarda lo que haya.
                     Some((film, _)) if film.expired() => drop(film::cut(&phone.app, film::Cut::Keep).await),
                     Some(_) => {}
-                    None => return phone.watched(false).await,
+                    None => break,
                 }
             }
+            phone.agent.awake.store(false, SeqCst);
+            // Los que comparten toques siguen necesitando estar despiertos.
+            if !phone.state().shared.load(SeqCst) {
+                phone.watched(false).await;
+            }
         });
+    }
+
+    fn working(&self) -> bool {
+        self.agent.awake.load(SeqCst)
     }
 
     /// Un teléfono recién abierto vuelve a su última página. Hay que dejarlo: si no, llegaría después de la

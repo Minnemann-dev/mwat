@@ -23,6 +23,7 @@ MWAT is 12,000 lines of code that save you those two clicks. The phone floats on
 - **Demo videos.** Press record, use the phone, press stop. You get an MP4 with the frame, the touches, smooth zooms and no awkward pauses, and a GIF if you want one.
 - **Permissions and GPS.** Allow, block or forget location, camera and the rest, site by site. Put the phone in Tokyo, or take away its signal and see how your app copes.
 - **A herd.** With several phones open, line them up, make them fit, minimize them all or keep them together, so that moving or resizing one does it to all.
+- **Shared touches.** What you tap, drag or type on one phone is repeated on the others, on the same element even if the models differ. One mistake, on every screen at once.
 - **An AI can drive.** See below. It was going to happen anyway.
 
 It comes with iPhone, Galaxy, Pixel, Redmi and iPad mini, or any size you type.
@@ -98,12 +99,16 @@ Type an address. For a local project the port is enough: `3000` opens `http://lo
 | Clone it | *Clonar* | Ctrl+D |
 | Line up, fit or minimize every phone | *Teléfonos* card, with two or more open | |
 | Move and resize them as one | *Mantener juntos* | |
+| Tap and type on all of them at once | *Compartir toques y texto* | |
+| Find out which version you have | At the bottom of the colors card | |
 | Record a video | *Grabar*, and *Terminar* above the phone | |
 | Open the inspector, or the full DevTools | *Inspector* | F12, Ctrl+Shift+I |
 | Rename it | Click the name above the phone | |
 | Minimize or close it | − and ✕ above the phone | Ctrl+W closes |
 
 **Clones** can start with your current session or from scratch. The first option copies every cookie, plus the localStorage, sessionStorage and IndexedDB of the open site. Closing a clone keeps its session; deleting it removes the session from disk.
+
+**Sharing touches and text** looks for the same element on each phone, not the same position. If it isn't there, that phone touches nothing and says so. Scrolling, the address, back, reload and the answers to the page's dialogs are shared too; permissions, files and cross-origin iframes are not. Passwords only travel between phones with the same site open, and nothing you type is stored. While it is on, a link shows next to the name: press it to stop. It also turns off when you close the app.
 
 **Performance** uses LCP, the moment the main content appears, with [Google's thresholds](https://web.dev/articles/defining-core-web-vitals-thresholds): fast up to 2.5 seconds, slow from 4.
 
@@ -119,7 +124,7 @@ This is the serious part.
 - The API list does not include cross-origin iframes or service workers. The full DevTools do.
 - Clones do not copy caches or service workers. If your server allows one session per account, a clone may log the original out.
 - `sessionStorage` is lost when you close a phone, as in any browser.
-- The glass needs Windows 11 with transparency effects on. Otherwise the cards are opaque. Nobody has tried Windows 10.
+- The glass needs Windows 11 with transparency effects on. Otherwise the cards are opaque. The dark theme darkens whatever is behind when it is very bright, and the light one does the opposite, so text stays readable at any transparency. Nobody has tried Windows 10.
 - Screenshots, videos, cookies and *cURL* commands can contain private data. Look before you paste.
 
 ## Development

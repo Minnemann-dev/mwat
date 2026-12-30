@@ -14,6 +14,7 @@
     "core:window:allow-start-dragging",
     "allow-open-devtools",
     "allow-inspector-boot",
+    "allow-inspector-glass",
     "allow-inspector-clear",
     "allow-inspector-options",
     "allow-response-body",

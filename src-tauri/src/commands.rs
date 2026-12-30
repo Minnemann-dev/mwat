@@ -58,6 +58,7 @@ pub async fn boot(me: Me) -> Result<Value> {
     Ok(json!({
         "id": me.id, "record": me.record(), "phones": state.list(), "prefs": prefs,
         "devices": DEVICES, "glass": glass::enabled(), "lost": lost, "watching": watching, "stopped": state.control.is_stopped(),
+        "shared": state.shared.load(SeqCst), "version": me.app.package_info().version.to_string(),
     }))
 }
 
@@ -77,6 +78,7 @@ pub struct Layout {
     bounds: Area,
     show: Vec<Area>,
     panes: Vec<glass::Zone>,
+    dark: bool,
     /// Duración del fundido del cristal nuevo.
     ms: u32,
     slide: bool,
@@ -93,7 +95,9 @@ pub fn arrange(me: Me, layout: Layout) -> Result<()> {
     let hwnd = me.window()?.hwnd().map_err(text)?;
     me.place.arrange(hwnd, layout.size, layout.center, layout.bounds, layout.slide);
     shape::clip(hwnd, &layout.show, &[]);
-    glass::set(hwnd, &layout.panes, layout.ms);
+    if glass::set(hwnd, &layout.panes, layout.dark, layout.ms) {
+        let _ = me.app.emit("glass", false);
+    }
     let (site, a) = (me.site()?, layout.site);
     site.set_bounds(Rect {
         position: PhysicalPosition::new(a.x, a.y).into(),
@@ -142,6 +146,12 @@ pub async fn group_zoom(me: Me, step: f64) -> Result<()> {
     group::zoom(&me.app, &me.id, |z| ((z + step * 0.1) * 10.0).round() / 10.0).await
 }
 
+/// Hace que los teléfonos compartan toques y texto, o que dejen de hacerlo.
+#[tauri::command]
+pub async fn share(app: AppHandle, on: bool) {
+    crate::agent::mirror::share(&app, on);
+}
+
 #[tauri::command]
 pub async fn group_minimize(app: AppHandle) {
     group::minimize(&app);
@@ -157,7 +167,9 @@ pub fn focus(me: Me, site: bool) -> Result<()> {
 /// Respuesta a lo que pregunta la página.
 #[tauri::command]
 pub fn answer_dialog(me: Me, reply: Reply) -> Result<()> {
+    let asked = dialogs::current(&me.id);
     dialogs::answer(&me.id, &reply).map_err(text)?;
+    me.share_reply(&asked, &reply);
     me.asks(dialogs::current(&me.id));
     Ok(())
 }
@@ -447,8 +459,11 @@ pub async fn apply_view(me: Me, view: View) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn navigate(me: Me, address: String) -> Result<String> {
+pub async fn navigate(me: Me, address: String, share: bool) -> Result<String> {
     let url = address::normalize(&address)?;
+    if share {
+        me.spread(json!({"do": "go", "url": url}));
+    }
     me.dismiss_dialog();
     me.site()?.navigate(url.clone()).map_err(text)?;
     me.edit(|r| r.address = url.to_string());
@@ -458,6 +473,7 @@ pub async fn navigate(me: Me, address: String) -> Result<String> {
 
 #[tauri::command]
 pub async fn history_go(me: Me, delta: i64) -> Result<()> {
+    me.spread(json!({"do": "step", "delta": delta}));
     step(&me, delta).await.map(drop)
 }
 
@@ -475,7 +491,10 @@ pub async fn step(phone: &Phone, delta: i64) -> Result<bool> {
 }
 
 #[tauri::command]
-pub async fn reload(me: Me, hard: bool) -> Result<()> {
+pub async fn reload(me: Me, hard: bool, share: bool) -> Result<()> {
+    if share {
+        me.spread(json!({"do": "reload", "hard": hard}));
+    }
     refresh(&me, hard).await
 }
 
@@ -695,9 +714,6 @@ pub async fn open_inspector(me: Me) -> Result<()> {
         .min_inner_size(600.0, 380.0);
     let window = me.with_folder(window).build().map_err(text)?;
     let hwnd = window.hwnd().map_err(text)?.0 as isize;
-    if glass::enabled() {
-        window.run_on_main_thread(move || glass::fill(HWND(hwnd as _))).map_err(text)?;
-    }
     let app = me.app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Moved(_) => moved(&app, &label),
@@ -725,6 +741,15 @@ pub async fn open_devtools(me: Me) -> Result<()> {
             phone.restore_user_agent().await;
         }
     });
+    Ok(())
+}
+
+/// Cristal del inspector, adaptado al tema con el que se ve.
+#[tauri::command]
+pub fn inspector_glass(window: tauri::Window, dark: bool) -> Result<()> {
+    if glass::enabled() {
+        glass::fill(window.hwnd().map_err(text)?, dark);
+    }
     Ok(())
 }
 

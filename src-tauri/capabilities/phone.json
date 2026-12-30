@@ -17,6 +17,7 @@
     "allow-group-align",
     "allow-group-zoom",
     "allow-group-minimize",
+    "allow-share",
     "allow-focus",
     "allow-density",
     "allow-scrolled",

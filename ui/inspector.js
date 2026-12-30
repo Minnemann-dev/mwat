@@ -1,6 +1,6 @@
 // La ventana del inspector: APIs, consola y datos guardados del sitio de un teléfono.
 // Lo que viene del sitio se escribe siempre como texto: nunca se interpreta como HTML.
-import { applyLook, el, paintIcons, PREFS, system } from "./look.js";
+import { applyLook, el, isDark, paintIcons, PREFS, system } from "./look.js";
 import { time, weight } from "./format.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -268,7 +268,9 @@ const look = { phones: [], prefs: PREFS, glass: true };
 function restyle(change) {
   Object.assign(look, change);
   phone = look.phones.find((p) => p.id === look.id) ?? {};
-  applyLook(phone.tone, { ...PREFS, ...look.prefs }, look.glass);
+  const prefs = { ...PREFS, ...look.prefs };
+  applyLook(phone.tone, prefs, look.glass);
+  if (look.glass) invoke("inspector_glass", { dark: isDark(prefs) });
   $("name").textContent = phone.name ?? "";
 }
 system.addEventListener("change", () => restyle({}));
