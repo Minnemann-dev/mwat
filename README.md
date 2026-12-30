@@ -4,13 +4,19 @@
 
 **Mobile Web App Tester.** Another AI slop project that solves a nonexistent problem.
 
-[Léelo en español](README.es.md)
+[Léelo en español](README.es.md) · [Action reference](docs/manual.md) · [Demo video](https://github.com/Minnemann-dev/mwat/releases/download/v0.5.1/MWAT-demo.mp4)
 
 Chrome has done this for years: press F12, click the tiny phone icon, pick a device. It is free, it is already installed, and it was built by people who get paid for it.
 
 MWAT is 12,000 lines of code that save you those two clicks. The phone floats on your desktop and has a nice frame. It is written in Rust, so at least the slop is mostly memory-safe.
 
 ![A phone running a website, floating over the desktop, with glass cards around it for device, network, colors and performance](docs/cards.jpg)
+
+## On video
+
+[![Three devices showing the same mug shop: what is tapped on one is repeated on the others](docs/video.jpg)](https://github.com/Minnemann-dev/mwat/releases/download/v0.5.1/MWAT-demo.mp4)
+
+Four and a half minutes, with music and in Spanish: what it does, three accounts at once, and a responsive test on three screens. The shop is made up. So is the enthusiasm.
 
 ## What it does
 
@@ -107,6 +113,8 @@ Type an address. For a local project the port is enough: `3000` opens `http://lo
 | Open the inspector, or the full DevTools | *Inspector* | F12, Ctrl+Shift+I |
 | Rename it | Click the name above the phone | |
 | Minimize or close it | − and ✕ above the phone | Ctrl+W closes |
+
+Every action, with its options, values and limits, is in the [action reference](docs/manual.md).
 
 **Clones** can start with your current session or from scratch. The first option copies every cookie, plus the localStorage, sessionStorage and IndexedDB of the open site. Closing a clone keeps its session; deleting it removes the session from disk.
 

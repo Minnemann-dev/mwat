@@ -4,13 +4,19 @@
 
 **Mobile Web App Tester.** Otro proyecto de *AI slop* que resuelve un problema inexistente.
 
-[Read it in English](README.md)
+[Read it in English](README.md) · [Manual de acciones](docs/manual.es.md) · [Video de demostración](https://github.com/Minnemann-dev/mwat/releases/download/v0.5.1/MWAT-demo.mp4)
 
-Chrome lo hace desde hace años: aprietas F12, tocas el iconito del teléfono y eliges un dispositivo. Es gratis, ya lo tienes instalado y lo hizo gente a la que le pagan por eso.
+Chrome lo hace desde hace años: aprietas F12, tocas el icono del teléfono y eliges un dispositivo. Es gratis, ya lo tienes instalado y lo hizo gente a la que le pagan por eso.
 
 MWAT son 12.000 líneas de código que te ahorran esos dos clics. El teléfono flota sobre el escritorio y tiene un marco bonito. Está hecho en Rust, así que al menos es *slop* con la memoria casi segura.
 
 ![Un teléfono con una web, flotando sobre el escritorio, rodeado de tarjetas de cristal para el dispositivo, la red, los tonos y el rendimiento](docs/cards.jpg)
+
+## En video
+
+[![Tres dispositivos con la misma tienda de tazas: lo que se toca en uno se repite en los otros](docs/video.jpg)](https://github.com/Minnemann-dev/mwat/releases/download/v0.5.1/MWAT-demo.mp4)
+
+Cuatro minutos y medio, con música: qué hace, tres cuentas a la vez y una prueba de responsividad en tres pantallas. La tienda es inventada. El entusiasmo también.
 
 ## Qué hace
 
@@ -105,6 +111,8 @@ Escribe una dirección. Para un proyecto local basta el puerto: `3000` abre `htt
 | Abrir el inspector, o las DevTools completas | *Inspector* | F12, Ctrl+Mayús+I |
 | Cambiarle el nombre | Clic en el nombre, sobre el teléfono | |
 | Minimizar o cerrar | − y ✕ sobre el teléfono | Ctrl+W cierra |
+
+Cada acción, con sus opciones, valores y límites, está en el [manual](docs/manual.es.md).
 
 **Los clones** pueden empezar con tu sesión actual o desde cero. Lo primero copia todas las cookies y, del sitio abierto, localStorage, sessionStorage e IndexedDB. Al cerrar un clon su sesión se conserva; al borrarlo se elimina del disco.
 
