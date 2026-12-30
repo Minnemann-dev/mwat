@@ -71,7 +71,9 @@ Mientras la IA trabaja, la cápsula sobre el teléfono dice qué está haciendo,
 
 ## Instalar
 
-Necesitas Windows 11, [Rust](https://rustup.rs) con MSVC y [Node](https://nodejs.org), que solo ejecuta la herramienta de compilación. Todavía no hay descarga: se compila en casa, como hacían nuestros ancestros.
+Necesitas Windows 11. Descarga el instalador desde [Releases](https://github.com/Minnemann-dev/mwat/releases/latest) y ábrelo. No está firmado, porque los certificados cuestan plata y esto es gratis, así que Windows puede avisarte de un editor desconocido: *Más información* y luego *Ejecutar de todas formas*. Si prefieres no confiar en el .exe de un desconocido, buen instinto.
+
+Para compilarlo por tu cuenta, como hacían nuestros antepasados, instala [Rust](https://rustup.rs) con las herramientas MSVC y [Node](https://nodejs.org), que solo ejecuta la herramienta de compilación.
 
 ```powershell
 git clone https://github.com/Minnemann-dev/mwat

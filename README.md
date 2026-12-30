@@ -71,7 +71,9 @@ While the AI works, the capsule above the phone says what it is doing, and *Dete
 
 ## Install
 
-You need Windows 11, [Rust](https://rustup.rs) with the MSVC toolchain, and [Node](https://nodejs.org), which only runs the build tool. There is no download yet: you compile it yourself, like our ancestors did.
+You need Windows 11. Download the installer from [Releases](https://github.com/Minnemann-dev/mwat/releases/latest) and run it. It is not signed, because certificates cost money and this is free, so Windows may warn you about an unknown publisher: *More info*, then *Run anyway*. If you'd rather not trust a stranger's .exe, good instinct.
+
+To compile it yourself, like our ancestors did, get [Rust](https://rustup.rs) with the MSVC toolchain, and [Node](https://nodejs.org), which only runs the build tool.
 
 ```powershell
 git clone https://github.com/Minnemann-dev/mwat
